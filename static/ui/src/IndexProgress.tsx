@@ -91,6 +91,7 @@ export const IndexProgress = () => {
           channel,
           (payload, subscriptionError) => {
             if (subscriptionError) {
+              console.error("The progress subscription failed:", subscriptionError);
               setLive(false);
               return;
             }

@@ -153,9 +153,21 @@ export async function getProgress(status?: ProgressStatus): Promise<Progress> {
 export async function publishProgress(status?: ProgressStatus): Promise<void> {
   try {
     const progress = await getProgress(status);
-    const { token } = await signRealtimeToken(PROGRESS_CHANNEL, { scope: "job" }, ["publish"]);
-    const result = await publishGlobal(PROGRESS_CHANNEL, { ...progress }, token ? { token } : {});
-    if (result.errors) console.warn("Could not publish the progress:", result.errors);
+    const signed = await signRealtimeToken(PROGRESS_CHANNEL, { scope: "job" }, ["publish"]);
+    // the errors are printed as JSON: a log shows nested objects as [Object]
+    if (!signed.token) {
+      console.warn("Could not sign the publish token:", JSON.stringify(signed.errors ?? []));
+    }
+    const result = await publishGlobal(
+      PROGRESS_CHANNEL,
+      { ...progress },
+      signed.token ? { token: signed.token } : {},
+    );
+    if (result.errors) {
+      console.warn("Could not publish the progress:", JSON.stringify(result.errors));
+    } else {
+      console.log(`Published the progress (${progress.status}, event ${result.eventId})`);
+    }
   } catch (e) {
     console.warn("Could not publish the progress:", e);
   }

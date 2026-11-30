@@ -286,11 +286,34 @@ describe("publishProgress", () => {
     expect(options).toEqual({ token: "TOKEN" });
   });
 
-  it("publishes without a token when none could be signed", async () => {
+  it("publishes without a token when none could be signed, and logs why as JSON", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     counts(5, 1, 0);
     mocks.signRealtimeToken.mockResolvedValue({ token: null, errors: [{ message: "x" }] });
     await publishProgress();
     expect(mocks.publishGlobal.mock.calls[0][2]).toEqual({});
+    expect(warn).toHaveBeenCalledWith("Could not sign the publish token:", '[{"message":"x"}]');
+  });
+
+  it("logs that the event was published, with its id", async () => {
+    const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
+    counts(5, 1, 0);
+    mocks.publishGlobal.mockResolvedValue({ eventId: "evt-1" });
+    await publishProgress("indexing");
+    expect(log).toHaveBeenCalledWith("Published the progress (indexing, event evt-1)");
+  });
+
+  it("logs the reason as JSON when Forge refuses the event", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
+    counts(5, 1, 0);
+    mocks.publishGlobal.mockResolvedValue({ errors: [{ message: "Unauthorized", status: 401 }] });
+    await publishProgress();
+    expect(warn).toHaveBeenCalledWith(
+      "Could not publish the progress:",
+      '[{"message":"Unauthorized","status":401}]',
+    );
+    expect(log).not.toHaveBeenCalled();
   });
 
   it("never throws, whatever fails", async () => {

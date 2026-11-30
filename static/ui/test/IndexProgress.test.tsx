@@ -265,11 +265,13 @@ describe("IndexProgress: live events", () => {
     expect(screen.getByText("Up to date")).toBeInTheDocument();
   });
 
-  it("falls back to polling when the subscription reports an error", async () => {
+  it("falls back to polling when the subscription reports an error, and logs the error", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
     render(<IndexProgress />);
     await live();
     act(() => listener({}, new Error("connection lost")));
     expect(await screen.findByText("Updating every 30 s")).toBeInTheDocument();
+    expect(error).toHaveBeenCalledWith("The progress subscription failed:", expect.any(Error));
   });
 
   it("goes live again after the next event", async () => {

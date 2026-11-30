@@ -174,6 +174,8 @@ The similarity logic is heuristic, not a calibrated classifier. Thresholds live 
 
 ### Indexing progress (admin page)
 
+**If the live events do not arrive.** The label next to the status tells which side is wrong. _Updating every 30 s_ means the page could not subscribe (the token request or the subscription failed: see the browser console, "The progress subscription failed"). _Live_ with no updates means the page is subscribed but nothing was delivered: look in `forge logs` for the job side, which prints `Published the progress (…, event <id>)` on success, or `Could not sign the publish token` / `Could not publish the progress` with the reason as JSON.
+
 **Errors are shown, not only logged.** The scan and the batches run in the background, so a failure used to be visible only in `forge logs`. Now `discover` and `indexBatch` catch an exception, store it in KVS (`index_last_error_scan` / `index_last_error_batch`: job, time, message), publish it in the progress event and rethrow it, so Forge still marks the run as failed. The page shows it in red as **Last error** until a later run of the same job succeeds. A failed batch also ends the chain's heartbeat, so the status turns to **Stalled** at once.
 
 **Stalled.** When tasks are waiting but no batch has reported for 10 minutes (it stopped or failed), the status is **Stalled** with a hint to press **Index now**, instead of a forever "Indexing".
