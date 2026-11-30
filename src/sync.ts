@@ -8,6 +8,7 @@ import { formatLimitOffset } from "forge-sql-orm";
 import { forgeSQL } from "./db";
 import { imageIndex, indexTask } from "./entities";
 import { indexFiles } from "./indexer";
+import { notifyIssuePanels } from "./related";
 import {
   JiraAttachment,
   MAX_ATTACHMENT_BYTES,
@@ -162,6 +163,16 @@ const pushBatch = (delayInSeconds: number) =>
     concurrency: { key: "index-batch", limit: 1 },
   });
 
+/** The attachments of the list that are in the index. */
+async function alreadyIndexed(attachmentIds: string[]): Promise<Set<string>> {
+  if (attachmentIds.length === 0) return new Set();
+  const rows = await forgeSQL
+    .select({ attachmentId: imageIndex.attachmentId })
+    .from(imageIndex)
+    .where(inArray(imageIndex.attachmentId, attachmentIds));
+  return new Set(rows.map((row) => row.attachmentId));
+}
+
 /**
  * Indexes the next BATCH_SIZE tasks (newest screenshots first) and, while tasks are left, queues
  * the next batch after BATCH_DELAY_SECONDS.
@@ -189,9 +200,17 @@ async function runBatch(): Promise<void> {
     .orderBy(desc(indexTask.createdAt), asc(indexTask.attachmentId))
     .limit(formatLimitOffset(BATCH_SIZE));
 
-  if (tasks.length > 0) {
+  // A screenshot of a new or changed issue is indexed at once by the issue event, so it may be in
+  // the index already: drop its task without reading it again.
+  const indexed = await alreadyIndexed(tasks.map((t) => t.attachmentId));
+  if (indexed.size > 0) {
+    await forgeSQL.delete(indexTask).where(inArray(indexTask.attachmentId, [...indexed]));
+  }
+  const todo = tasks.filter((t) => !indexed.has(t.attachmentId));
+
+  if (todo.length > 0) {
     const { done, failed } = await indexFiles(
-      tasks.map((t) => ({
+      todo.map((t) => ({
         attachmentId: t.attachmentId,
         issueKey: t.issueKey,
         filename: t.filename,
@@ -208,8 +227,11 @@ async function runBatch(): Promise<void> {
         .set({ attempts: sql`${indexTask.attempts} + 1` })
         .where(inArray(indexTask.attachmentId, failed));
     }
-    console.log(`Indexed ${done.length}, failed ${failed.length} of ${tasks.length} task(s)`);
+    console.log(`Indexed ${done.length}, failed ${failed.length} of ${todo.length} task(s)`);
+    // the panels of these issues and of the issues that have a match among the new screenshots
+    if (done.length > 0) await notifyIssuePanels(done);
   }
+  if (indexed.size > 0) console.log(`${indexed.size} task(s) were already indexed`);
 
   await clearError("batch");
   if ((await pendingCount()) > 0) {

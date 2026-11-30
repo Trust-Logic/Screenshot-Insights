@@ -3,6 +3,7 @@ import {
   chunkTexts,
   compareIndexed,
   cosine,
+  isRelevantMatch,
   embeddingInput,
   extractErrorTokens,
   tokenize,
@@ -149,5 +150,62 @@ describe("compareIndexed", () => {
 
   it("keeps the similarity it was given", () => {
     expect(compareIndexed(same, same, 0.42, false).semanticSimilarity).toBe(0.42);
+  });
+});
+
+describe("isRelevantMatch: the rule of the panel and of the notification of related issues", () => {
+  const page = "dashboard project settings billing invoices members permissions audit export";
+  const other = "login password forgot register welcome email account profile avatar";
+
+  it("accepts a strong match", () => {
+    const match = compareIndexed(
+      { tokens: page, errorTokens: "" },
+      { tokens: page, errorTokens: "" },
+      0.98,
+      false,
+    );
+    expect(isRelevantMatch(match)).toBe(true);
+  });
+
+  it("accepts the same error text on another screen", () => {
+    const a = {
+      tokens: "login form email password",
+      errorTokens: "error 500 something went wrong",
+    };
+    const b = {
+      tokens: "invoice table amount date",
+      errorTokens: "error 500 something went wrong",
+    };
+    expect(isRelevantMatch(compareIndexed(a, b, 0.65, false))).toBe(true);
+  });
+
+  it("refuses a different screen", () => {
+    const match = compareIndexed(
+      { tokens: page, errorTokens: "" },
+      { tokens: other, errorTokens: "" },
+      0.2,
+      false,
+    );
+    expect(isRelevantMatch(match)).toBe(false);
+  });
+
+  it("refuses a 'similar' that is not close enough: the same app, the same menu", () => {
+    const partly = {
+      tokens: `${page.split(" ").slice(0, 5).join(" ")} reports teams roles labels`,
+      errorTokens: "",
+    };
+    const match = compareIndexed({ tokens: page, errorTokens: "" }, partly, 0.8, false);
+    expect(match.verdict).toBe("similar");
+    expect(isRelevantMatch(match)).toBe(false);
+  });
+
+  it("accepts a 'similar' with a close embedding (0.85 and over)", () => {
+    const partly = {
+      tokens: `${page.split(" ").slice(0, 5).join(" ")} reports teams roles labels`,
+      errorTokens: "",
+    };
+    const match = compareIndexed({ tokens: page, errorTokens: "" }, partly, 0.9, false);
+    expect(match.verdict).toBe("similar");
+    expect(isRelevantMatch(match)).toBe(true);
   });
 });

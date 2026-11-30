@@ -5,7 +5,8 @@ import { createdSince, getWindowCutoff } from "./settings";
 import { inArray } from "drizzle-orm";
 import { getAi } from "./ai";
 import { forgeSQL } from "./db";
-import { imageChunk, imageIndex } from "./entities";
+import { imageChunk, imageIndex, indexTask } from "./entities";
+import { notifyIssuePanels } from "./related";
 import { downloadAttachment, fetchAttachments, MAX_ATTACHMENT_BYTES, pngAttachments } from "./jira";
 import { chunkTexts, embeddingInput, extractErrorTokens, tokenize } from "./textDiff";
 
@@ -155,5 +156,11 @@ export async function indexIssue(issueKey: string): Promise<number> {
       created: new Date(a.created),
     })),
   );
+  if (done.length > 0) {
+    // the hourly scan may have marked the same screenshot as a task before this event came
+    await forgeSQL.delete(indexTask).where(inArray(indexTask.attachmentId, done));
+    // the panels of this issue and of the issues that have a match among the new screenshots
+    await notifyIssuePanels(done);
+  }
   return done.length;
 }

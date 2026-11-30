@@ -20,10 +20,11 @@ import {
   createdSince,
   getWindowCutoff,
 } from "./settings";
-import { describeError, getProgress, signSubscribeToken } from "./progress";
+import { signIssueSubscribeToken } from "./issueEvents";
+import { describeError, getProgress, publishProgress, signSubscribeToken } from "./progress";
 import { discover, indexBatch, startDiscovery } from "./sync";
 import { searchByImage, searchByText } from "./search";
-import { compareIndexed, cosine, IndexedText, StoredMatch } from "./textDiff";
+import { compareIndexed, cosine, IndexedText, isRelevantMatch, StoredMatch } from "./textDiff";
 
 // Several Forge functions share this bundle so that their memory stays separate:
 //  - `handler` (resolver): SQL reads, never loads the AI models;
@@ -32,7 +33,6 @@ const resolver = new Resolver();
 
 const MAX_MATCHES = 3;
 const MAX_WORDS = 12;
-const MIN_SIMILAR = 0.85;
 const INDEX_QUEUE = "index-queue";
 
 type IssueContext = { extension?: { issue?: { key?: string } } };
@@ -126,11 +126,8 @@ resolver.define("findSimilar", async (req: Request): Promise<SimilarResult> => {
     for (const candidate of await findCandidates(image, issueKey, since)) {
       const whole = cosine(image.embedding, candidate.embedding);
       const match = compareIndexed(image, candidate, whole, false, candidate.chunkSimilarity);
-      // "similar" alone is noisy (same app, same menu): require a strong match or the same error text
-      const relevant =
-        match.verdict === "same" ||
-        match.sameError ||
-        (match.verdict === "similar" && match.semanticSimilarity >= MIN_SIMILAR);
+      // "similar" alone is noisy (same app, same menu): a strong match or the same error text
+      const relevant = isRelevantMatch(match);
       if (!relevant) continue;
       // a crop is far from the whole page: report the closest chunk, not the whole-text similarity
       const similarity = Math.max(whole, candidate.chunkSimilarity);
@@ -178,6 +175,16 @@ resolver.define("findSimilar", async (req: Request): Promise<SimilarResult> => {
 
 const enqueueIndexing = (issueKey: string) =>
   new Queue({ key: INDEX_QUEUE }).push({ body: { issueKey } });
+
+// The token that lets the panel of this issue follow its matches live (subscribe, this issue
+// only). Only a user who can see the issue gets one: the issue is loaded as the user.
+resolver.define("getRealtimeToken", async (req: Request) => {
+  const issueKey = getIssueKey(req);
+  if (!(await fetchIssueSummary(issueKey))) {
+    throw new Error("You cannot see this issue");
+  }
+  return signIssueSubscribeToken(issueKey);
+});
 
 resolver.define("scanIssue", async (req: Request): Promise<void> => {
   await enqueueIndexing(getIssueKey(req));
@@ -287,7 +294,11 @@ export const handlerIndexQueue = async (event: { body: { issueKey?: string } }):
   const { issueKey } = event.body;
   if (issueKey) {
     try {
-      console.log(`Indexed ${await indexIssue(issueKey)} new image(s) of ${issueKey}`);
+      const indexed = await indexIssue(issueKey);
+      console.log(`Indexed ${indexed} new image(s) of ${issueKey}`);
+      // new screenshots changed the index: tell the admin page (nothing to tell for an issue
+      // update that brought no new screenshot, and that is the usual case)
+      if (indexed > 0) await publishProgress();
     } catch (e) {
       // Forge SQL hides the reason in `debug`, which a plain log prints as [Object]
       console.error(`Could not index ${issueKey}: ${describeError(e).details}`);

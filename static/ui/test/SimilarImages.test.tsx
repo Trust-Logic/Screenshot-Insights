@@ -3,7 +3,11 @@ import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const bridge = vi.hoisted(() => ({ invoke: vi.fn(), router: { navigate: vi.fn() } }));
+const bridge = vi.hoisted(() => ({
+  invoke: vi.fn(),
+  router: { navigate: vi.fn() },
+  realtime: { subscribeGlobal: vi.fn() },
+}));
 vi.mock("@forge/bridge", () => bridge);
 
 import { SimilarImages } from "../src/SimilarImages";
@@ -32,17 +36,32 @@ const result = (over: Record<string, unknown> = {}) => ({
   ...over,
 });
 
+type Listener = (payload: unknown, error?: Error) => void;
 let similar: () => unknown;
+let listener: Listener;
+let unsubscribe: ReturnType<typeof vi.fn>;
 const calls = (name: string) => bridge.invoke.mock.calls.filter((c) => c[0] === name);
 
 beforeEach(() => {
   similar = () => result();
+  unsubscribe = vi.fn().mockResolvedValue(undefined);
   bridge.router.navigate.mockReset();
   bridge.invoke.mockReset().mockImplementation(async (name: string) => {
     if (name === "findSimilar") return similar();
+    if (name === "getRealtimeToken") {
+      return { channel: "issue-index-KEY-1", token: "TOKEN", expiresAt: Date.now() + 600_000 };
+    }
     return undefined;
   });
+  bridge.realtime.subscribeGlobal.mockReset().mockImplementation(async (_c, cb: Listener) => {
+    listener = cb;
+    return { unsubscribe };
+  });
 });
+// the page is subscribed once it asked Forge for the subscription
+const subscribed = () => waitFor(() => expect(bridge.realtime.subscribeGlobal).toHaveBeenCalled());
+// the event of the indexer: it carries no data, only the type
+const issueEvent = () => act(() => listener({ type: "issue" }));
 afterEach(() => vi.useRealTimers());
 
 describe("SimilarImages: what is shown", () => {
@@ -192,50 +211,119 @@ describe("SimilarImages: screenshots that are not indexed yet", () => {
     await user.click(await screen.findByRole("button", { name: "Scan now" }));
     expect(await screen.findByText("queue unavailable")).toBeInTheDocument();
   });
+});
 
-  it("keeps looking for a few minutes, because indexing happens in the background", async () => {
-    vi.useFakeTimers();
+describe("SimilarImages: the event of this issue (no polling)", () => {
+  it("subscribes to the channel of this issue with the token it was given", async () => {
+    render(<SimilarImages />);
+    await subscribed();
+    expect(calls("getRealtimeToken")).toHaveLength(1);
+    expect(bridge.realtime.subscribeGlobal).toHaveBeenCalledWith(
+      "issue-index-KEY-1",
+      expect.any(Function),
+      { token: "TOKEN" },
+    );
+  });
+
+  it("looks again when the event says the screenshots are indexed, and shows the match", async () => {
     similar = () => result({ pending: 1, matches: [] });
     render(<SimilarImages />);
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(0);
-    });
-    expect(calls("findSimilar")).toHaveLength(1);
+    expect(await screen.findByText("Reading new screenshots…")).toBeInTheDocument();
+    await subscribed();
 
     similar = () => result({ pending: 0 });
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(8000);
-    });
+    issueEvent();
+    expect(await screen.findByText(/Same screen in KEY-2/)).toBeInTheDocument();
+    expect(screen.queryByText("Reading new screenshots…")).not.toBeInTheDocument();
     expect(calls("findSimilar")).toHaveLength(2);
-    expect(screen.getByText(/Same screen in KEY-2/)).toBeInTheDocument();
-    // the indexing was started on the first look only
-    expect(calls("scanIssue")).toHaveLength(1);
   });
 
-  it("starts the indexing only once, even if the screenshots stay pending for several looks", async () => {
+  it("shows a match that appeared later, when a related screenshot was indexed in another issue", async () => {
+    // the indexer sends the event to this issue because the new screenshot matches one of ours
+    similar = () => result({ matches: [] });
+    render(<SimilarImages />);
+    expect(await screen.findByText("No similar screenshots")).toBeInTheDocument();
+    await subscribed();
+
+    similar = () => result();
+    issueEvent();
+    expect(await screen.findByText(/Same screen in KEY-2/)).toBeInTheDocument();
+    expect(screen.queryByText("No similar screenshots")).not.toBeInTheDocument();
+  });
+
+  it("looks at once, with no delay", async () => {
     vi.useFakeTimers();
-    similar = () => result({ pending: 1, matches: [] });
     render(<SimilarImages />);
     await act(async () => {
       await vi.advanceTimersByTimeAsync(0);
     });
+    issueEvent();
     await act(async () => {
-      await vi.advanceTimersByTimeAsync(8000 * 3);
+      await vi.advanceTimersByTimeAsync(0);
     });
-    expect(calls("findSimilar").length).toBeGreaterThanOrEqual(4);
+    expect(calls("findSimilar")).toHaveLength(2);
+  });
+
+  it("asks once for every event", async () => {
+    render(<SimilarImages />);
+    await screen.findByText(/Same screen in KEY-2/);
+    await subscribed();
+    issueEvent();
+    issueEvent();
+    await waitFor(() => expect(calls("findSimilar")).toHaveLength(3));
+  });
+
+  it("starts the indexing only once, even if the screenshots stay pending across events", async () => {
+    similar = () => result({ pending: 1, matches: [] });
+    render(<SimilarImages />);
+    await waitFor(() => expect(calls("scanIssue")).toHaveLength(1));
+    await subscribed();
+    issueEvent();
+    issueEvent();
+    await waitFor(() => expect(calls("findSimilar")).toHaveLength(3));
     expect(calls("scanIssue")).toHaveLength(1);
   });
 
-  it("stops looking after five minutes", async () => {
+  it.each([
+    ["Forge's SUBSCRIPTION_STARTED", "SUBSCRIPTION_STARTED"],
+    ["an event of another type", { type: "admin" }],
+    ["text that is not JSON", "hello"],
+    ["null", null],
+  ])("does not look again for %s", async (_name, payload) => {
+    render(<SimilarImages />);
+    await screen.findByText(/Same screen in KEY-2/);
+    await subscribed();
+    expect(() => act(() => listener(payload))).not.toThrow();
+    expect(calls("findSimilar")).toHaveLength(1);
+  });
+
+  it("never looks by itself: one question at the start, then only events, however long it waits", async () => {
     vi.useFakeTimers();
+    similar = () => result({ pending: 1, matches: [] });
     render(<SimilarImages />);
     await act(async () => {
-      await vi.advanceTimersByTimeAsync(5 * 60 * 1000 + 8000);
+      await vi.advanceTimersByTimeAsync(10 * 60 * 1000);
     });
-    const before = calls("findSimilar").length;
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(60_000);
+    expect(calls("findSimilar")).toHaveLength(1);
+  });
+
+  it("works without the realtime events when no token can be had", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    bridge.invoke.mockImplementation(async (name: string) => {
+      if (name === "findSimilar") return similar();
+      if (name === "getRealtimeToken") throw new Error("You cannot see this issue");
+      return undefined;
     });
-    expect(calls("findSimilar")).toHaveLength(before);
+    render(<SimilarImages />);
+    expect(await screen.findByText(/Same screen in KEY-2/)).toBeInTheDocument();
+    expect(bridge.realtime.subscribeGlobal).not.toHaveBeenCalled();
+  });
+
+  it("ends the subscription when the panel is closed", async () => {
+    const { unmount } = render(<SimilarImages />);
+    await screen.findByText(/Same screen in KEY-2/);
+    await subscribed();
+    unmount();
+    await waitFor(() => expect(unsubscribe).toHaveBeenCalledTimes(1));
   });
 });

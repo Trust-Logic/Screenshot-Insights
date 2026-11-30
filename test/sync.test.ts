@@ -11,6 +11,7 @@ const mocks = vi.hoisted(() => ({
   publishProgress: vi.fn(),
   recordError: vi.fn(),
   clearError: vi.fn(),
+  notifyIssuePanels: vi.fn(),
 }));
 vi.mock("../src/db", async () => ({ forgeSQL: (await import("./helpers/db")).forgeSQL }));
 vi.mock("@forge/events", () => ({
@@ -26,6 +27,7 @@ vi.mock("@forge/kvs", () => ({
   kvs: { get: mocks.kvsGet, set: mocks.kvsSet, delete: mocks.kvsDelete },
 }));
 vi.mock("../src/indexer", () => ({ indexFiles: mocks.indexFiles }));
+vi.mock("../src/related", () => ({ notifyIssuePanels: mocks.notifyIssuePanels }));
 vi.mock("../src/jira", async (importActual) => ({
   ...(await importActual<typeof import("../src/jira")>()),
   searchIssuesWithAttachments: mocks.search,
@@ -66,6 +68,7 @@ beforeEach(() => {
   mocks.publishProgress.mockReset();
   mocks.recordError.mockReset();
   mocks.clearError.mockReset();
+  mocks.notifyIssuePanels.mockReset().mockResolvedValue(undefined);
   setDbResults();
   vi.spyOn(console, "log").mockImplementation(() => undefined);
 });
@@ -223,6 +226,83 @@ describe("discover: failures", () => {
   });
 });
 
+describe("indexBatch: screenshots that the issue event has indexed already", () => {
+  const task = (id: string) => ({
+    attachmentId: id,
+    issueKey: "KEY-1",
+    filename: `${id}.png`,
+    createdAt: new Date("2026-10-01T00:00:00Z"),
+  });
+
+  it("drops the task of an indexed screenshot without reading it again", async () => {
+    // tasks, the index knows "a", delete the task of "a", pending count
+    setDbResults([task("a")], [{ attachmentId: "a" }], [], [{ count: 0 }]);
+    await indexBatch();
+    expect(mocks.indexFiles).not.toHaveBeenCalled();
+    const deletes = recordedQueries().filter((q) => q.op === "delete");
+    expect(deletes).toHaveLength(1);
+    expect(mocks.clearError).toHaveBeenCalledWith("batch");
+  });
+
+  it("indexes only the tasks that are not in the index yet", async () => {
+    mocks.indexFiles.mockResolvedValue({ done: ["b"], failed: [] });
+    // tasks a and b, the index knows "a", delete the task of "a", delete the done "b", count
+    setDbResults([task("a"), task("b")], [{ attachmentId: "a" }], [], [], [{ count: 0 }]);
+    await indexBatch();
+    const files = mocks.indexFiles.mock.calls[0][0] as { attachmentId: string }[];
+    expect(files.map((f) => f.attachmentId)).toEqual(["b"]);
+    expect(recordedQueries().filter((q) => q.op === "delete")).toHaveLength(2);
+  });
+
+  it("does not look in the index when there are no tasks", async () => {
+    setDbResults([], [{ count: 0 }]);
+    await indexBatch();
+    expect(recordedQueries().map((q) => q.op)).toEqual(["select", "select"]);
+  });
+});
+
+describe("indexBatch: the issue panels", () => {
+  const task = (id: string, issueKey: string) => ({
+    attachmentId: id,
+    issueKey,
+    filename: `${id}.png`,
+    createdAt: new Date("2026-10-01T00:00:00Z"),
+  });
+
+  it("tells the panels about the screenshots it indexed: their issues and the issues they match", async () => {
+    mocks.indexFiles.mockResolvedValue({ done: ["a", "b", "c"], failed: [] });
+    setDbResults(
+      [task("a", "KEY-1"), task("b", "KEY-1"), task("c", "KEY-2")],
+      [],
+      [],
+      [{ count: 0 }],
+    );
+    await indexBatch();
+    expect(mocks.notifyIssuePanels).toHaveBeenCalledOnce();
+    expect(mocks.notifyIssuePanels).toHaveBeenCalledWith(["a", "b", "c"]);
+  });
+
+  it("tells them only about the screenshots that were indexed, not the ones that could not be read", async () => {
+    mocks.indexFiles.mockResolvedValue({ done: ["a"], failed: ["b"] });
+    setDbResults([task("a", "KEY-1"), task("b", "KEY-2")], [], [], [], [{ count: 1 }]);
+    await indexBatch();
+    expect(mocks.notifyIssuePanels).toHaveBeenCalledWith(["a"]);
+  });
+
+  it("does not tell them when nothing was indexed", async () => {
+    mocks.indexFiles.mockResolvedValue({ done: [], failed: [] });
+    setDbResults([task("a", "KEY-1")], [], [{ count: 1 }]);
+    await indexBatch();
+    expect(mocks.notifyIssuePanels).not.toHaveBeenCalled();
+  });
+
+  it("does not tell them for a task that was already indexed: the issue event did", async () => {
+    setDbResults([task("a", "KEY-1")], [{ attachmentId: "a" }], [], [{ count: 0 }]);
+    await indexBatch();
+    expect(mocks.notifyIssuePanels).not.toHaveBeenCalled();
+  });
+});
+
 describe("indexBatch: failures", () => {
   it("records the failure and rethrows it when the tasks cannot be read", async () => {
     const failure = new Error("Unknown SQL execution error");
@@ -246,6 +326,7 @@ describe("indexBatch: failures", () => {
     mocks.indexFiles.mockResolvedValue({ done: ["a"], failed: [] });
     setDbResults(
       [{ attachmentId: "a", issueKey: "KEY-1", filename: "a.png", createdAt: new Date() }],
+      [],
       [],
       [{ count: 0 }],
     );
@@ -290,14 +371,21 @@ describe("indexBatch", () => {
 
   it("deletes the finished tasks, counts a failed attempt and queues the next batch after 30 s", async () => {
     mocks.indexFiles.mockResolvedValue({ done: ["a"], failed: ["b"] });
-    setDbResults([task("a"), task("b"), task("c")], [], [], [{ count: 2 }]);
+    // the tasks, which of them are in the index already (none), delete done, update failed, count
+    setDbResults([task("a"), task("b"), task("c")], [], [], [], [{ count: 2 }]);
     await indexBatch();
 
     expect(
       mocks.indexFiles.mock.calls[0][0].map((f: { attachmentId: string }) => f.attachmentId),
     ).toEqual(["a", "b", "c"]);
     expect(mocks.indexFiles.mock.calls[0][1]).toBeGreaterThan(Date.now());
-    expect(recordedQueries().map((q) => q.op)).toEqual(["select", "delete", "update", "select"]);
+    expect(recordedQueries().map((q) => q.op)).toEqual([
+      "select",
+      "select",
+      "delete",
+      "update",
+      "select",
+    ]);
     expect(pushesTo("index-batch-queue")).toEqual([
       {
         key: "index-batch-queue",
@@ -310,14 +398,14 @@ describe("indexBatch", () => {
 
   it("does not delete or update anything when nothing was done or failed", async () => {
     mocks.indexFiles.mockResolvedValue({ done: [], failed: [] });
-    setDbResults([task("a")], [{ count: 1 }]);
+    setDbResults([task("a")], [], [{ count: 1 }]);
     await indexBatch();
-    expect(recordedQueries().map((q) => q.op)).toEqual(["select", "select"]);
+    expect(recordedQueries().map((q) => q.op)).toEqual(["select", "select", "select"]);
   });
 
   it("ends the chain when no task is left", async () => {
     mocks.indexFiles.mockResolvedValue({ done: ["a"], failed: [] });
-    setDbResults([task("a")], [], [{ count: 0 }]);
+    setDbResults([task("a")], [], [], [{ count: 0 }]);
     await indexBatch();
     expect(pushesTo("index-batch-queue")).toEqual([]);
     expect(mocks.kvsDelete).toHaveBeenCalledWith("index_batch_chain");

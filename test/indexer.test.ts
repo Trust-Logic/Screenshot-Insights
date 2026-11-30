@@ -6,8 +6,10 @@ const mocks = vi.hoisted(() => ({
   getVector: vi.fn(),
   downloadAttachment: vi.fn(),
   fetchAttachments: vi.fn(),
+  notifyIssuePanels: vi.fn(),
 }));
 vi.mock("../src/db", async () => ({ forgeSQL: (await import("./helpers/db")).forgeSQL }));
+vi.mock("../src/related", () => ({ notifyIssuePanels: mocks.notifyIssuePanels }));
 vi.mock("../src/ai", () => ({
   getAi: async () => ({ recognizeTexts: mocks.recognizeTexts, getVector: mocks.getVector }),
 }));
@@ -39,6 +41,7 @@ beforeEach(() => {
   mocks.getVector.mockReset().mockResolvedValue([0.1, 0.2]);
   mocks.downloadAttachment.mockReset().mockResolvedValue(Buffer.from("png"));
   mocks.fetchAttachments.mockReset();
+  mocks.notifyIssuePanels.mockReset().mockResolvedValue(undefined);
   setDbResults();
   vi.spyOn(console, "warn").mockImplementation(() => undefined);
 });
@@ -142,6 +145,52 @@ describe("indexIssue", () => {
     expect(await indexIssue("KEY-1")).toBe(1);
     expect(mocks.downloadAttachment).toHaveBeenCalledTimes(1);
     expect(mocks.downloadAttachment).toHaveBeenCalledWith("fresh", "app");
+  });
+
+  it("removes the task the hourly scan made for a screenshot that the issue event has indexed", async () => {
+    mocks.fetchAttachments.mockResolvedValue([attachment("fresh")]);
+    // known ids (none), the image row, the chunk rows, then the task row is deleted
+    setDbResults([]);
+    expect(await indexIssue("KEY-1")).toBe(1);
+    expect(recordedQueries().map((q) => q.op)).toEqual(["select", "insert", "insert", "delete"]);
+  });
+
+  it("tells the panels of the issues about the images it indexed, after their tasks are gone", async () => {
+    mocks.fetchAttachments.mockResolvedValue([attachment("fresh"), attachment("known")]);
+    setDbResults([{ attachmentId: "known" }]);
+    expect(await indexIssue("KEY-1")).toBe(1);
+    expect(mocks.notifyIssuePanels).toHaveBeenCalledOnce();
+    expect(mocks.notifyIssuePanels).toHaveBeenCalledWith(["fresh"]);
+  });
+
+  it("does not tell the panels when no image was indexed", async () => {
+    mocks.fetchAttachments.mockResolvedValue([attachment("known")]);
+    setDbResults([{ attachmentId: "known" }]);
+    await indexIssue("KEY-1");
+    expect(mocks.notifyIssuePanels).not.toHaveBeenCalled();
+  });
+
+  it("does not tell the panels about an image that could not be read", async () => {
+    mocks.fetchAttachments.mockResolvedValue([attachment("broken")]);
+    mocks.downloadAttachment.mockRejectedValue(new Error("404"));
+    setDbResults([]);
+    await indexIssue("KEY-1");
+    expect(mocks.notifyIssuePanels).not.toHaveBeenCalled();
+  });
+
+  it("leaves the tasks alone when no image was indexed", async () => {
+    mocks.fetchAttachments.mockResolvedValue([attachment("known")]);
+    setDbResults([{ attachmentId: "known" }]);
+    expect(await indexIssue("KEY-1")).toBe(0);
+    expect(recordedQueries().some((q) => q.op === "delete")).toBe(false);
+  });
+
+  it("does not delete the task of an image that could not be read", async () => {
+    mocks.fetchAttachments.mockResolvedValue([attachment("broken")]);
+    mocks.downloadAttachment.mockRejectedValue(new Error("404"));
+    setDbResults([]);
+    expect(await indexIssue("KEY-1")).toBe(0);
+    expect(recordedQueries().some((q) => q.op === "delete")).toBe(false);
   });
 
   it("returns 0 without touching the index when there is no image in the window", async () => {

@@ -29,6 +29,7 @@ Issue events can be missed (the app was installed later, a function failed), so 
 2. `discoverConsumer` searches Jira (`updated >= <window start> AND attachments IS NOT EMPTY`, 100 issues per page, continuing itself through the queue for large sites), keeps the PNG attachments (≤ 8 MB) of the window that are not in `image_index`, and **marks** them as rows of `index_task` (`INSERT IGNORE`, so a screenshot is never added twice).
 3. If tasks are pending and no batch chain is running, it starts one on the `index-batch-queue`. `indexBatchConsumer` takes the **10 newest** tasks (`BATCH_SIZE`), indexes them (OCR + embeddings), deletes the finished tasks and, while tasks are left, queues the next batch with a **30 s delay** (`BATCH_DELAY_SECONDS`). The chain ends when no task is left.
 4. A screenshot that cannot be read is retried up to 3 times (`MAX_ATTEMPTS`); its row then stays, so the scan does not add it again. Only one batch runs at a time (queue `concurrency` limit 1), and a KVS heartbeat prevents a second chain while one is running.
+5. A screenshot attached to a new or changed issue is indexed at once by the issue event into the same index (`image_index`), so the scan skips it. If the scan had marked it before the event came, the event deletes that task, and a batch drops a task whose screenshot is already indexed without reading it again. The issue event also sends the admin event when it indexed at least one new screenshot (not for an update without one), so the page shows it.
 
 ### Similar images (issue panel)
 
@@ -37,6 +38,7 @@ Issue events can be missed (the app was installed later, a function failed), so 
 - Every chunk vector of the issue's images is searched with `VEC_COSINE_DISTANCE` among the chunks of **other** issues (plus a whole-text nearest-neighbour safety net).
 - Candidates are re-scored with the words: Jaccard overlap, containment of a crop in a larger text, shared word pairs, and shared error tokens → verdict `same` / `similar` / `different`.
 - The best match per issue (max 3) is shown with removed/added words. You can link the issues (`Relates`) or jump to the issue. Issues the user cannot see are dropped (the issue is loaded as the user).
+- **No polling.** The panel asks `findSimilar` when it opens. When a screenshot is indexed (by an issue event or by a batch of the hourly scan), `notifyIssuePanels` (`src/related.ts`) sends an event `{ type: "issue" }` (no data) to the **signed channel of each issue the new screenshot concerns**: its own issue, and every issue that has a screenshot it matches, found with the same vector search and the same rule as the panel (`isRelevantMatch`). So a panel that showed "no similar screenshots" updates when a matching screenshot appears in another issue, and the panels of unrelated issues are not disturbed. At most 25 issues are told per indexing. The panel then asks `findSimilar` again, which loads everything as the viewing user. The channel is `issue-index-<KEY>`; the token comes from `getRealtimeToken`, which gives one only to a user who can see the issue, and Forge delivers an event only to a subscription whose token has exactly the same claims (`{ scope: "issue", issueKey }`), so a token works for its own issue only. The match is computed from the new screenshot's side, so it can differ slightly from what the other panel's own search finds; the panel always has the last word.
 
 ### Search (global page)
 
@@ -81,18 +83,19 @@ There is a single migration, `v1`, that creates the three tables with their inde
 
 ## Resolvers
 
-| Function         | Resolver           | Description                                                                   |
-| ---------------- | ------------------ | ----------------------------------------------------------------------------- |
-| `resolver`       | `findSimilar`      | Similar images of the current issue's PNG attachments                         |
-| `resolver`       | `scanIssue`        | Queue the current issue for (re)indexing                                      |
-| `resolver`       | `linkIssue`        | Create a `Relates` link to another issue                                      |
-| `searchResolver` | `searchText`       | `{ query }` (max 200 chars)                                                   |
-| `searchResolver` | `searchImage`      | `{ imageBase64 }` (max 6 MB)                                                  |
-| `adminResolver`  | `getSettings`      | `{ windowMonths, windowOptions }`                                             |
-| `adminResolver`  | `getProgress`      | Progress snapshot from `image_index` / `index_task`; Jira administrators only |
-| `adminResolver`  | `startIndexing`    | Starts the scan now, like the hourly trigger; Jira administrators only        |
-| `adminResolver`  | `getRealtimeToken` | Subscribe-only token for the progress channel; Jira administrators only       |
-| `adminResolver`  | `saveSettings`     | `{ windowMonths }` (3, 6 or 9); Jira administrators only                      |
+| Function         | Resolver           | Description                                                                                      |
+| ---------------- | ------------------ | ------------------------------------------------------------------------------------------------ |
+| `resolver`       | `findSimilar`      | Similar images of the current issue's PNG attachments                                            |
+| `resolver`       | `getRealtimeToken` | Subscribe-only token for the channel of the current issue; only for a user who can see the issue |
+| `resolver`       | `scanIssue`        | Queue the current issue for (re)indexing                                                         |
+| `resolver`       | `linkIssue`        | Create a `Relates` link to another issue                                                         |
+| `searchResolver` | `searchText`       | `{ query }` (max 200 chars)                                                                      |
+| `searchResolver` | `searchImage`      | `{ imageBase64 }` (max 6 MB)                                                                     |
+| `adminResolver`  | `getSettings`      | `{ windowMonths, windowOptions }`                                                                |
+| `adminResolver`  | `getProgress`      | Progress snapshot from `image_index` / `index_task`; Jira administrators only                    |
+| `adminResolver`  | `startIndexing`    | Starts the scan now, like the hourly trigger; Jira administrators only                           |
+| `adminResolver`  | `getRealtimeToken` | Subscribe-only token for the progress channel; Jira administrators only                          |
+| `adminResolver`  | `saveSettings`     | `{ windowMonths }` (3, 6 or 9); Jira administrators only                                         |
 
 `handlerDebugIndex` in `src/index.ts` is a development helper (list the index, reset/re-index an issue, dump candidate metrics). It is **not** wired in `manifest.yml` (it has no authentication), so add a web trigger only temporarily if you need it.
 
@@ -103,6 +106,7 @@ manifest.yml            Forge modules, functions, SQL, extraFiles
 src/
   index.ts              resolvers, queue consumer, trigger, debug helper
   sync.ts               hourly scan: discover -> index tasks -> batches
+  related.ts            tells the panels of the issues a new screenshot concerns (realtime)
   indexer.ts            OCR + embeddings -> image_index / image_chunk
   candidates.ts         candidates for similar images (vector search + re-scoring input)
   vectorSearch.ts       nearest vectors: created_at filter first (CTE), then VEC_COSINE_DISTANCE

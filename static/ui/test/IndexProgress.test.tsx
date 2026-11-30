@@ -323,7 +323,7 @@ describe("IndexProgress: the admin event", () => {
     await subscribed();
     act(() => listener({}, new Error("connection lost")));
     expect(await screen.findByText("Not connected")).toBeInTheDocument();
-    expect(error).toHaveBeenCalledWith("The progress subscription failed:", expect.any(Error));
+    expect(error).toHaveBeenCalledWith("The realtime subscription failed:", expect.any(Error));
   });
 
   it("goes live again after the next admin event", async () => {

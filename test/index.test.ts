@@ -17,6 +17,8 @@ const mocks = vi.hoisted(() => ({
   indexBatch: vi.fn(),
   getProgress: vi.fn(),
   signSubscribeToken: vi.fn(),
+  publishProgress: vi.fn(),
+  signIssueSubscribeToken: vi.fn(),
   describeError: vi.fn(),
   fetchAttachments: vi.fn(),
   fetchIssueSummary: vi.fn(),
@@ -49,6 +51,9 @@ vi.mock("../src/search", () => ({
   searchByImage: mocks.searchByImage,
 }));
 vi.mock("../src/indexer", () => ({ indexIssue: mocks.indexIssue }));
+vi.mock("../src/issueEvents", () => ({
+  signIssueSubscribeToken: mocks.signIssueSubscribeToken,
+}));
 vi.mock("../src/sync", () => ({
   startDiscovery: mocks.startDiscovery,
   discover: mocks.discover,
@@ -57,6 +62,7 @@ vi.mock("../src/sync", () => ({
 vi.mock("../src/progress", () => ({
   getProgress: mocks.getProgress,
   signSubscribeToken: mocks.signSubscribeToken,
+  publishProgress: mocks.publishProgress,
   describeError: mocks.describeError,
 }));
 vi.mock("../src/jira", async (importActual) => ({
@@ -189,6 +195,37 @@ describe("admin page resolver", () => {
       token: "t",
       expiresAt: 1,
     });
+  });
+});
+
+describe("issue panel resolver: the realtime token", () => {
+  it("gives the token of this issue to a user who can see it", async () => {
+    mocks.fetchIssueSummary.mockResolvedValue({ summary: "S", status: "Open" });
+    mocks.signIssueSubscribeToken.mockResolvedValue({
+      channel: "issue-index-KEY-1",
+      token: "t",
+      expiresAt: 1,
+    });
+    expect(await invoke(handler, "getRealtimeToken", {}, issue("KEY-1"))).toEqual({
+      channel: "issue-index-KEY-1",
+      token: "t",
+      expiresAt: 1,
+    });
+    expect(mocks.fetchIssueSummary).toHaveBeenCalledWith("KEY-1");
+    expect(mocks.signIssueSubscribeToken).toHaveBeenCalledWith("KEY-1");
+  });
+
+  it("gives no token to a user who cannot see the issue", async () => {
+    mocks.fetchIssueSummary.mockResolvedValue(null);
+    await expect(invoke(handler, "getRealtimeToken", {}, issue("KEY-1"))).rejects.toThrow(
+      "You cannot see this issue",
+    );
+    expect(mocks.signIssueSubscribeToken).not.toHaveBeenCalled();
+  });
+
+  it("only works from an issue panel", async () => {
+    await expect(invoke(handler, "getRealtimeToken", {}, {})).rejects.toThrow("issue panel");
+    expect(mocks.signIssueSubscribeToken).not.toHaveBeenCalled();
   });
 });
 
@@ -404,6 +441,42 @@ describe("triggers and consumers", () => {
     mocks.indexIssue.mockResolvedValue(2);
     await handlerIndexQueue({ body: { issueKey: "KEY-3" } });
     expect(mocks.indexIssue).toHaveBeenCalledWith("KEY-3");
+  });
+
+  it("tells the admin page when the issue brought new screenshots into the index", async () => {
+    mocks.indexIssue.mockResolvedValue(2);
+    await handlerIndexQueue({ body: { issueKey: "KEY-3" } });
+    expect(mocks.publishProgress).toHaveBeenCalledOnce();
+  });
+
+  it("tells the admin page only after the issue was indexed", async () => {
+    const order: string[] = [];
+    mocks.indexIssue.mockImplementation(async () => {
+      order.push("index");
+      return 1;
+    });
+    mocks.publishProgress.mockImplementation(async () => void order.push("publish"));
+    await handlerIndexQueue({ body: { issueKey: "KEY-3" } });
+    expect(order).toEqual(["index", "publish"]);
+  });
+
+  it("does not bother the admin page when an issue update brought no new screenshot", async () => {
+    mocks.indexIssue.mockResolvedValue(0);
+    await handlerIndexQueue({ body: { issueKey: "KEY-3" } });
+    expect(mocks.publishProgress).not.toHaveBeenCalled();
+  });
+
+  it("does not tell the admin page when indexing the issue fails", async () => {
+    mocks.indexIssue.mockRejectedValue(new Error("boom"));
+    mocks.describeError.mockReturnValue({ message: "boom", details: "boom" });
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    await expect(handlerIndexQueue({ body: { issueKey: "KEY-3" } })).rejects.toThrow("boom");
+    expect(mocks.publishProgress).not.toHaveBeenCalled();
+  });
+
+  it("does not tell the admin page for a message without an issue key", async () => {
+    await handlerIndexQueue({ body: {} });
+    expect(mocks.publishProgress).not.toHaveBeenCalled();
   });
 
   it("logs what Forge SQL hides and rethrows when indexing an issue fails", async () => {
