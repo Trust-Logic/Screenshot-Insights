@@ -1,0 +1,72 @@
+modules:
+  jira:issuePanel:
+    - key: opencv-image-diff-panel
+      resource: main
+      resolver:
+        function: resolver
+      title: Screenshot Insights
+      icon: https://developer.atlassian.com/platform/forge/images/icons/issue-panel-icon.svg
+  jira:globalPage:
+    - key: screenshot-search-page
+      resource: main
+      resolver:
+        function: searchResolver
+      title: Screenshot Insights Search
+      icon: https://developer.atlassian.com/platform/forge/images/icons/issue-panel-icon.svg
+  trigger:
+    - key: index-images-on-issue-event
+      function: onIssueEvent
+      events:
+        - avi:jira:created:issue
+        - avi:jira:updated:issue
+    - key: post-install-schema-migration
+      function: runSchemaMigration
+      events:
+        - avi:forge:installed:app
+        - avi:forge:upgraded:app
+  consumer:
+    - key: index-consumer
+      queue: index-queue
+      function: indexConsumer
+  sql:
+    - key: main
+      engine: mysql
+  function:
+    # OpenCV diff + SQL reads (the AI models are never loaded here)
+    - key: resolver
+      handler: index.handler
+    # global page: embeddings + OCR of the query, never OpenCV
+    - key: searchResolver
+      handler: index.handlerSearch
+    # light: only puts the issue on the indexing queue
+    - key: onIssueEvent
+      handler: index.handlerIssueEvent
+    # OCR + embeddings in their own function, so the models never share memory with OpenCV
+    - key: indexConsumer
+      handler: index.handlerIndexQueue
+      timeoutSeconds: 300
+    - key: runSchemaMigration
+      handler: index.handlerMigration
+resources:
+  - key: main
+    path: static/ui/build-static
+    tunnel:
+      port: 3099
+app:
+  runtime:
+    name: nodejs24.x
+    architecture: arm64
+  id: ari:cloud:ecosystem::app/7298cd46-fa23-4aef-8991-fd726916377b
+  package:
+    extraFiles:
+      - models/**/*
+      - ocr-data/**/*
+      - ai-lib/dist/**/*
+permissions:
+  scopes:
+    - read:jira-work
+    - write:jira-work
+    - read:attachment:jira
+  content:
+    styles:
+      - "unsafe-inline"

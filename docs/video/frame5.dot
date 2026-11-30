@@ -1,0 +1,26 @@
+digraph F5 {
+  graph [rankdir=LR, ordering=out, bgcolor="white", pad=0.5, nodesep=0.45, ranksep=0.55, fontname="Helvetica Neue",
+         labelloc=b, fontsize=26, fontcolor="#42526E", label="Everything runs inside Atlassian — no external AI APIs"];
+  node [fontname="Helvetica Neue", fontsize=18, margin="0.28,0.18", penwidth=2.2];
+  edge [fontname="Helvetica Neue", fontsize=14, penwidth=2.8, arrowsize=1.1];
+  subgraph cluster_forge {
+    label=<<B>ATLASSIAN / FORGE</B>   <FONT COLOR="#DE350B">NO EXTERNAL AI APIs</FONT>>; labeljust=l; labelloc=t; fontname="Helvetica Neue"; fontsize=24; fontcolor="#0747A6";
+    style="rounded,filled"; color="#0052CC"; fillcolor="#F4F8FF"; penwidth=3.5; margin=28;
+    shot [label=<<B>Screenshot</B><BR/><FONT POINT-SIZE="13">attached to an issue</FONT>>, shape=folder, style="filled", fillcolor="#DEEBFF", color="#0052CC"];
+    ocr [label=<<B>Tesseract OCR</B><BR/><FONT POINT-SIZE="13">image → text</FONT>>, shape=box, style="rounded,filled", fillcolor="#FFF0B3", color="#FF991F"];
+    llm [label=<<B>MiniLM</B><BR/><FONT POINT-SIZE="13">text → 384-dim vectors</FONT>>, shape=box, style="rounded,filled", fillcolor="#E6FCFF", color="#00B8D9"];
+    sql [label=<<B>Forge SQL</B><BR/><FONT POINT-SIZE="13">stores + searches vectors</FONT>>, shape=cylinder, style="filled", fillcolor="#EAE6FF", color="#6554C0"];
+    c1 [label=<<B>KEY-123</B><BR/><FONT POINT-SIZE="13">similar screenshot</FONT>>, shape=note, style="filled", fillcolor="#FFFFFF", color="#6554C0"];
+    c2 [label=<<B>KEY-456</B><BR/><FONT POINT-SIZE="13">similar screenshot</FONT>>, shape=note, style="filled", fillcolor="#FFFFFF", color="#6554C0"];
+    cv [label=<<B>OpenCV</B><BR/><FONT POINT-SIZE="13">WASM pixel diff</FONT>>, shape=box, style="rounded,filled", fillcolor="#FFEBE6", color="#DE350B"];
+    diff [label=<<B>Diff</B><BR/><FONT POINT-SIZE="13" COLOR="#DE350B">changed areas in red</FONT>>, shape=box, style="rounded,filled", fillcolor="#FFFFFF", color="#DE350B"];
+  }
+  shot -> ocr [label=<<B>Background indexing</B>>, color="#FF8B00", fontcolor="#FF8B00"];
+  ocr -> llm [label=<<B>words</B>>, color="#FF8B00", fontcolor="#FF8B00"];
+  llm -> sql [label=<<B>INSERT</B>>, color="#FF8B00", fontcolor="#FF8B00"];
+  sql -> c2 [label="", color="#0052CC", fontcolor="#0052CC"];
+  sql -> c1 [label=<<B>Vector Search</B>>, color="#0052CC", fontcolor="#0052CC"];
+  c1 -> cv [label="", color="#DE350B", fontcolor="#DE350B"];
+  c2 -> cv [label="", color="#DE350B", fontcolor="#DE350B"];
+  cv -> diff [label="", color="#DE350B", fontcolor="#DE350B"];
+}

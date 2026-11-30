@@ -1,0 +1,21 @@
+{
+  "name": "ai-lib",
+  "version": "1.0.0",
+  "private": true,
+  "license": "MIT",
+  "type": "commonjs",
+  "main": "index.js",
+  "scripts": {
+    "build:tunnel": "vite build --mode tunnel && node build-worker.mjs",
+    "build:arm64": "vite build --mode production:arm64 && ORT_ARCH=arm64 node build-worker.mjs",
+    "build:x86_64": "vite build --mode production:x86_64 && ORT_ARCH=x64 node build-worker.mjs"
+  },
+  "dependencies": {
+    "@huggingface/transformers": "^4.3.1",
+    "tesseract.js": "^7.0.0"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2",
+    "vite": "^8.3.4"
+  }
+}
