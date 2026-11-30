@@ -43,7 +43,7 @@ jobs:
         run: tar -xzf build.tgz && rm build.tgz
 
       - name: Install Forge CLI
-        run: npm install -g @forge/cli
+        run: npm install -g @forge/cli && forge settings set usage-analytics true
 
       - name: Deploy
         run: forge deploy --non-interactive -e ${{ inputs.environment }}
