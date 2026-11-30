@@ -49,6 +49,17 @@ modules:
             statusCode: 200
             contentType: application/json
             body: '{"status": "The schema migration was started"}'
+    # TEMPORARY, until there is a production version: drops every table and the migration history.
+    # forge-sql-orm refuses to run it in PRODUCTION. Static response, the result is in the logs.
+    - key: drop-schema-migration
+      function: dropMigrations
+      response:
+        type: static
+        outputs:
+          - key: accepted
+            statusCode: 200
+            contentType: application/json
+            body: '{"status": "The database is being dropped (never in production)"}'
   scheduledTrigger:
     - key: hourly-index-scan
       function: onSchedule
@@ -96,6 +107,8 @@ modules:
       timeoutSeconds: 300
     - key: runSchemaMigration
       handler: index.handlerMigration
+    - key: dropMigrations
+      handler: index.handlerDropMigrations
 resources:
   - key: main
     path: static/ui/build-static

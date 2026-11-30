@@ -7,6 +7,7 @@ const mocks = vi.hoisted(() => ({
   kvsGet: vi.fn(),
   kvsSet: vi.fn(),
   applySchemaMigrations: vi.fn(),
+  dropSchemaMigrations: vi.fn(),
   findCandidates: vi.fn(),
   searchByText: vi.fn(),
   searchByImage: vi.fn(),
@@ -40,6 +41,7 @@ vi.mock("@forge/kvs", () => ({ kvs: { get: mocks.kvsGet, set: mocks.kvsSet } }))
 vi.mock("forge-sql-orm", async (importActual) => ({
   ...(await importActual<typeof import("forge-sql-orm")>()),
   applySchemaMigrations: mocks.applySchemaMigrations,
+  dropSchemaMigrations: mocks.dropSchemaMigrations,
 }));
 vi.mock("../src/candidates", () => ({ findCandidates: mocks.findCandidates }));
 vi.mock("../src/search", () => ({
@@ -69,6 +71,7 @@ import {
   handlerDiscover,
   handlerIndexBatch,
   handlerIndexQueue,
+  handlerDropMigrations,
   handlerIssueEvent,
   handlerMigration,
   handlerSchedule,
@@ -436,6 +439,12 @@ describe("triggers and consumers", () => {
   it("runs one batch from the batch queue", async () => {
     await handlerIndexBatch();
     expect(mocks.indexBatch).toHaveBeenCalledOnce();
+  });
+
+  it("drops the database through forge-sql-orm, which refuses to do it in production", async () => {
+    mocks.dropSchemaMigrations.mockResolvedValue({ statusCode: 200 });
+    expect(await handlerDropMigrations()).toEqual({ statusCode: 200 });
+    expect(mocks.dropSchemaMigrations).toHaveBeenCalledOnce();
   });
 
   it("applies the schema migrations", async () => {

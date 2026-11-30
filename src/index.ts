@@ -4,7 +4,7 @@
 import Resolver, { Request } from "@forge/resolver";
 import api, { route } from "@forge/api";
 import { Queue } from "@forge/events";
-import { applySchemaMigrations } from "forge-sql-orm";
+import { applySchemaMigrations, dropSchemaMigrations } from "forge-sql-orm";
 import { eq, inArray, sql } from "drizzle-orm";
 import migration from "./migration";
 import { forgeSQL } from "./db";
@@ -408,3 +408,7 @@ export const handlerDebugIndex = async (event: { queryParameters?: Record<string
 };
 
 export const handlerMigration = async () => applySchemaMigrations(migration);
+
+// TEMPORARY web trigger: drops every table and the migration history (forge-sql-orm refuses to do
+// it in PRODUCTION). To be removed when there is a production version.
+export const handlerDropMigrations = async () => dropSchemaMigrations();
