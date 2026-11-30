@@ -1,0 +1,10 @@
+# 1. format the staged files and stage the result
+staged=$(git diff --cached --name-only --diff-filter=ACMR | grep -E '\.(ts|tsx|mjs|json|md)$' | grep -vE '^(docs/|models/|ocr-data/)|package-lock\.json$' || true)
+if [ -n "$staged" ]; then
+  echo "$staged" | xargs npx oxfmt
+  echo "$staged" | xargs git add
+fi
+
+# 2. lint and unused code
+npm run lint
+npm run knip

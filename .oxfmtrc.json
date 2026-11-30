@@ -1,0 +1,15 @@
+{
+  "$schema": "./node_modules/oxfmt/configuration_schema.json",
+  "printWidth": 100,
+  "trailingComma": "all",
+  "ignorePatterns": [
+    "node_modules",
+    "dist",
+    "build-static",
+    "models",
+    "ocr-data",
+    "docs",
+    "package-lock.json",
+    "**/package-lock.json"
+  ]
+}

@@ -10,12 +10,7 @@ import migration from "./migration";
 import { forgeSQL } from "./db";
 import { findCandidates } from "./candidates";
 import { imageIndex } from "./entities";
-import {
-  fetchAttachments,
-  fetchIssueSummary,
-  MAX_ATTACHMENT_BYTES,
-  pngAttachments,
-} from "./jira";
+import { fetchAttachments, fetchIssueSummary, MAX_ATTACHMENT_BYTES, pngAttachments } from "./jira";
 import { backfillChunks, backfillText, indexIssue } from "./indexer";
 import { searchByImage, searchByText } from "./search";
 import { compareIndexed, cosine, IndexedText, StoredMatch } from "./textDiff";
@@ -25,8 +20,6 @@ import { compareIndexed, cosine, IndexedText, StoredMatch } from "./textDiff";
 //  - `handlerIssueEvent` queues an issue, `handlerIndexQueue` does OCR + embeddings and writes the index.
 const resolver = new Resolver();
 
-// Tiny crops sit far from a whole page in embedding space, so score a wide candidate set by words.
-const CANDIDATES_PER_IMAGE = 200;
 const MAX_MATCHES = 3;
 const MAX_WORDS = 12;
 const MIN_SIMILAR = 0.85;

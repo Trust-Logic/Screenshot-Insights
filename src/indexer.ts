@@ -10,8 +10,7 @@ import { downloadAttachment, fetchAttachments, MAX_ATTACHMENT_BYTES, pngAttachme
 import { chunkTexts, embeddingInput, extractErrorTokens, tokenize } from "./textDiff";
 
 const MAX_FULL_TEXT = 200_000;
-export const cleanText = (raw: string): string =>
-  raw.replace(/\s+/g, " ").trim().slice(0, MAX_FULL_TEXT);
+const cleanText = (raw: string): string => raw.replace(/\s+/g, " ").trim().slice(0, MAX_FULL_TEXT);
 
 type ChunkRow = typeof imageChunk.$inferInsert;
 

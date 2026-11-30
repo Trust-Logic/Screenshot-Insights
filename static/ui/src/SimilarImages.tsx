@@ -3,7 +3,6 @@
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import Button from "@atlaskit/button/new";
-import { token } from "@atlaskit/tokens";
 import Lozenge from "@atlaskit/lozenge";
 import { Inline, Stack } from "@atlaskit/primitives/compiled";
 import { Muted, Note, ResultBox } from "./ui";
@@ -38,13 +37,7 @@ const POLL_FOR_MS = 5 * 60 * 1000;
 const percent = (v: number) => `${Math.round(v * 100)}%`;
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
-const MatchCard = ({
-  match,
-  onLinked,
-}: {
-  match: SimilarMatch;
-  onLinked: () => void;
-}) => {
+const MatchCard = ({ match, onLinked }: { match: SimilarMatch; onLinked: () => void }) => {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
 
@@ -61,10 +54,7 @@ const MatchCard = ({
     }
   };
 
-  const changed = [
-    ...match.removed.map((w) => `−${w}`),
-    ...match.added.map((w) => `+${w}`),
-  ];
+  const changed = [...match.removed.map((w) => `−${w}`), ...match.added.map((w) => `+${w}`)];
   return (
     <ResultBox
       good={match.verdict === "same" || match.sameError}
@@ -77,9 +67,7 @@ const MatchCard = ({
           </span>
           {match.status && <Lozenge>{match.status}</Lozenge>}
         </Inline>
-        {changed.length > 0 && (
-          <Muted>Changed words: {changed.slice(0, 16).join(" ")}</Muted>
-        )}
+        {changed.length > 0 && <Muted>Changed words: {changed.slice(0, 16).join(" ")}</Muted>}
         {error && (
           <Note tone="error" title="Something went wrong">
             {error}
@@ -93,10 +81,7 @@ const MatchCard = ({
               Link as related
             </Button>
           )}
-          <Button
-            appearance="subtle"
-            onClick={() => router.navigate(`/browse/${match.issueKey}`)}
-          >
+          <Button appearance="subtle" onClick={() => router.navigate(`/browse/${match.issueKey}`)}>
             Open {match.issueKey}
           </Button>
         </Inline>
@@ -130,6 +115,8 @@ export const SimilarImages = () => {
 
   // Newly attached images are indexed in the background: keep looking for a few minutes.
   useEffect(() => {
+    // load() only sets state after the awaited resolver call, never synchronously
+    // oxlint-disable-next-line react/set-state-in-effect
     void load();
     const timer = setInterval(() => {
       if (Date.now() - startedAt < POLL_FOR_MS) void load();
@@ -166,8 +153,8 @@ export const SimilarImages = () => {
         <Note tone="discovery" loading title="Reading new screenshots…">
           <Inline space="space.100" alignBlock="center">
             <span>
-              {result.pending} image(s) of this issue are being read (OCR) and
-              compared with other issues.
+              {result.pending} image(s) of this issue are being read (OCR) and compared with other
+              issues.
             </span>
             <Button isLoading={scanning} onClick={scan}>
               Scan now
@@ -179,9 +166,7 @@ export const SimilarImages = () => {
         <MatchCard key={m.issueKey} match={m} onLinked={load} />
       ))}
       {result.pending === 0 && result.matches.length === 0 && (
-        <Note title="No similar screenshots">
-          No similar screenshots found in other issues.
-        </Note>
+        <Note title="No similar screenshots">No similar screenshots found in other issues.</Note>
       )}
     </Stack>
   );

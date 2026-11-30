@@ -5,7 +5,6 @@ import type { KnipConfig } from "knip";
 
 const config: KnipConfig = {
   project: ["src/*.{ts,tsx}"],
-  ignoreDependencies: ["prettier-plugin-pkg"],
 };
 
 export default config;

@@ -75,13 +75,7 @@ const Snippet = ({ text, words }: { text: string; words: string[] }) => {
   );
 };
 
-const ResultCard = ({
-  result,
-  words,
-}: {
-  result: SearchResult;
-  words: string[];
-}) => (
+const ResultCard = ({ result, words }: { result: SearchResult; words: string[] }) => (
   <ResultBox
     good={result.verdict === "same" || result.textMatch}
     title={`${result.issueKey} · ${result.summary}`}
@@ -92,13 +86,9 @@ const ResultCard = ({
         {result.status && <Lozenge>{result.status}</Lozenge>}
         {result.textMatch && <Lozenge appearance="success">text match</Lozenge>}
         {result.similarity !== null && (
-          <Lozenge appearance="inprogress">
-            {percent(result.similarity)} semantic
-          </Lozenge>
+          <Lozenge appearance="inprogress">{percent(result.similarity)} semantic</Lozenge>
         )}
-        {result.verdict === "same" && (
-          <Lozenge appearance="success">same screen</Lozenge>
-        )}
+        {result.verdict === "same" && <Lozenge appearance="success">same screen</Lozenge>}
       </Inline>
       {result.snippet && (
         <span style={{ fontSize: 13 }}>
@@ -106,10 +96,7 @@ const ResultCard = ({
         </span>
       )}
       <Inline>
-        <Button
-          appearance="subtle"
-          onClick={() => router.navigate(`/browse/${result.issueKey}`)}
-        >
+        <Button appearance="subtle" onClick={() => router.navigate(`/browse/${result.issueKey}`)}>
           Open {result.issueKey}
         </Button>
       </Inline>
@@ -126,10 +113,7 @@ export const SearchPage = () => {
   const [preview, setPreview] = useState<string>();
   const fileInput = useRef<HTMLInputElement>(null);
 
-  const run = async (
-    kind: "text" | "image",
-    request: () => Promise<SearchResponse>,
-  ) => {
+  const run = async (kind: "text" | "image", request: () => Promise<SearchResponse>) => {
     setBusy(true);
     setError(undefined);
     setMode(kind);
@@ -162,9 +146,7 @@ export const SearchPage = () => {
   // Ctrl+V of a screenshot anywhere on the page searches by it.
   useEffect(() => {
     const onPaste = (event: ClipboardEvent) => {
-      const file = [...(event.clipboardData?.files ?? [])].find((f) =>
-        f.type.startsWith("image/"),
-      );
+      const file = [...(event.clipboardData?.files ?? [])].find((f) => f.type.startsWith("image/"));
       if (file) {
         event.preventDefault();
         searchImage(file);
@@ -174,8 +156,7 @@ export const SearchPage = () => {
     return () => window.removeEventListener("paste", onPaste);
   });
 
-  const words =
-    mode === "text" ? query.toLowerCase().split(/\s+/).filter(Boolean) : [];
+  const words = mode === "text" ? query.toLowerCase().split(/\s+/).filter(Boolean) : [];
 
   return (
     <Box padding="space.200">
@@ -183,8 +164,8 @@ export const SearchPage = () => {
         <Stack space="space.050">
           <Heading size="large">Screenshot Insights</Heading>
           <Muted>
-            Search the text (OCR) of every indexed screenshot: by words and by
-            meaning, or by another screenshot.
+            Search the text (OCR) of every indexed screenshot: by words and by meaning, or by
+            another screenshot.
           </Muted>
         </Stack>
         <form
@@ -201,11 +182,7 @@ export const SearchPage = () => {
                 onChange={(e) => setQuery((e.target as HTMLInputElement).value)}
               />
             </Box>
-            <Button
-              appearance="primary"
-              type="submit"
-              isLoading={busy && mode === "text"}
-            >
+            <Button appearance="primary" type="submit" isLoading={busy && mode === "text"}>
               Search
             </Button>
           </Inline>
@@ -226,9 +203,7 @@ export const SearchPage = () => {
             }}
           >
             <Inline space="space.150" alignBlock="center">
-              <span>
-                Search by screenshot: paste (Ctrl+V), drop an image here or
-              </span>
+              <span>Search by screenshot: paste (Ctrl+V), drop an image here or</span>
               <Button
                 isLoading={busy && mode === "image"}
                 onClick={() => fileInput.current?.click()}
@@ -249,11 +224,7 @@ export const SearchPage = () => {
             </Inline>
             {preview && (
               <Box paddingBlockStart="space.100">
-                <img
-                  alt="Query screenshot"
-                  src={preview}
-                  style={{ maxHeight: 120 }}
-                />
+                <img alt="Query screenshot" src={preview} style={{ maxHeight: 120 }} />
               </Box>
             )}
           </Box>
@@ -275,12 +246,9 @@ export const SearchPage = () => {
                 Almost no text could be read from this screenshot.
               </Note>
             )}
-            {response.results.length === 0 &&
-              (response.recognizedWords ?? 3) >= 3 && (
-                <Note title="Nothing found">
-                  No screenshots match your search.
-                </Note>
-              )}
+            {response.results.length === 0 && (response.recognizedWords ?? 3) >= 3 && (
+              <Note title="Nothing found">No screenshots match your search.</Note>
+            )}
             {response.results.map((r) => (
               <ResultCard key={r.attachmentId} result={r} words={words} />
             ))}

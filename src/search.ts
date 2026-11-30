@@ -28,7 +28,7 @@ const MIN_QUERY_WORDS_FOR_IMAGE = 3;
 const RRF_K = 60;
 const SNIPPET_CHARS = 180;
 
-export interface SearchResult {
+interface SearchResult {
   attachmentId: string;
   issueKey: string;
   summary: string;

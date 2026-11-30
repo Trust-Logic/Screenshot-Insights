@@ -13,6 +13,7 @@ permissions:
 
 env:
   NODE_VERSION: "24"
+  HUSKY: "0" # no git hooks in CI
 
 jobs:
   build:
@@ -35,6 +36,18 @@ jobs:
       - name: Install backend dependencies
         run: npm ci
 
+      - name: Install Custom UI dependencies
+        run: npm --prefix static/ui ci
+
+      - name: Format check (oxfmt)
+        run: npm run format:check
+
+      - name: Lint (oxlint)
+        run: npm run lint
+
+      - name: Unused code (knip)
+        run: npm run knip
+
       - name: Type-check
         run: npm run build:ci
 
@@ -45,9 +58,7 @@ jobs:
           npm --prefix ai-lib run build:arm64
 
       - name: Build Custom UI
-        run: |
-          npm --prefix static/ui ci
-          npm --prefix static/ui run build
+        run: npm --prefix static/ui run build
 
       # Forge deploys the directory as is, so hand the built tree to the deploy jobs.
       - name: Pack build output

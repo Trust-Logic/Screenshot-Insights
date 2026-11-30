@@ -10,7 +10,7 @@ Bug reports are full of screenshots, but screenshots are invisible to Jira searc
 
 Screenshot Insights turns the PNG screenshots attached to Jira issues into searchable context:
 
-- **Similar screenshots (issue panel).** Finds the same screen, a crop of it, or the same error text in *other* issues. It shows which words differ, and lets you link the issues (`Relates`) or jump to them in one click.
+- **Similar screenshots (issue panel).** Finds the same screen, a crop of it, or the same error text in _other_ issues. It shows which words differ, and lets you link the issues (`Relates`) or jump to them in one click.
 - **Screenshot search (global page).** Finds screenshots by typed words or by pasting/dropping another screenshot. Exact text matches and semantic matches are combined into one ranking.
 
 **Privacy by design.** OCR, embeddings and vector search all run inside Forge. No screenshot or extracted text leaves the Atlassian platform, and no external LLM is called. Matches are re-checked as the viewing user, so issues they cannot see are never shown.
@@ -54,19 +54,19 @@ Screenshot Insights is built entirely on **Atlassian Forge** and integrates deep
 
 **Forge platform capabilities used**
 
-| Forge product / module | What it does in the project |
-| --- | --- |
-| Custom UI (`resources`, React + Atlassian Design System) | One UI bundle for the issue panel and the global search page |
-| `jira:issuePanel` | "Screenshot Insights" panel on every issue: similar screenshots, changed words, one-click link |
-| `jira:globalPage` | "Screenshot Insights Search": search by words or by pasting/dropping a screenshot |
-| `trigger` (`avi:jira:created:issue`, `avi:jira:updated:issue`) | Detects new or changed issues and enqueues them for indexing |
-| `trigger` (`avi:forge:installed:app`, `avi:forge:upgraded:app`) | Runs the SQL schema migration on install and upgrade |
-| Forge Events / Queues (`@forge/events`, `consumer`) | Background indexing with a 300 s timeout: OCR and embeddings run outside the request path |
-| Forge SQL (`sql`, TiDB `VECTOR`) | Stores OCR text and 384-dimension embeddings and runs `VEC_COSINE_DISTANCE` similarity search |
+| Forge product / module                                          | What it does in the project                                                                                    |
+| --------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| Custom UI (`resources`, React + Atlassian Design System)        | One UI bundle for the issue panel and the global search page                                                   |
+| `jira:issuePanel`                                               | "Screenshot Insights" panel on every issue: similar screenshots, changed words, one-click link                 |
+| `jira:globalPage`                                               | "Screenshot Insights Search": search by words or by pasting/dropping a screenshot                              |
+| `trigger` (`avi:jira:created:issue`, `avi:jira:updated:issue`)  | Detects new or changed issues and enqueues them for indexing                                                   |
+| `trigger` (`avi:forge:installed:app`, `avi:forge:upgraded:app`) | Runs the SQL schema migration on install and upgrade                                                           |
+| Forge Events / Queues (`@forge/events`, `consumer`)             | Background indexing with a 300 s timeout: OCR and embeddings run outside the request path                      |
+| Forge SQL (`sql`, TiDB `VECTOR`)                                | Stores OCR text and 384-dimension embeddings and runs `VEC_COSINE_DISTANCE` similarity search                  |
 | Forge Resolvers and Bridge (`@forge/resolver`, `@forge/bridge`) | Connect the UI to the backend functions (`findSimilar`, `scanIssue`, `linkIssue`, `searchText`, `searchImage`) |
-| Forge `function` modules | Five functions in one bundle, split so the AI models and the panel resolver never share memory |
-| `extraFiles` packaging | Ships the ONNX runtime, Tesseract worker and models with the app, with no network access at runtime |
-| Forge Custom UI theming (`view.theme`) | Light and dark mode through Atlassian design tokens |
+| Forge `function` modules                                        | Five functions in one bundle, split so the AI models and the panel resolver never share memory                 |
+| `extraFiles` packaging                                          | Ships the ONNX runtime, Tesseract worker and models with the app, with no network access at runtime            |
+| Forge Custom UI theming (`view.theme`)                          | Light and dark mode through Atlassian design tokens                                                            |
 
 **Atlassian product integration (Jira)**
 
@@ -91,7 +91,7 @@ Apps for Software Teams
 
 1. Open the installation link: `<INSTALL LINK>` and install the app on a Jira Cloud site.
 2. Open any issue that has a PNG screenshot attached. Indexing starts automatically (or click **Scan now**).
-3. Attach a similar screenshot, or a crop of it, to a second issue. The *Screenshot Insights* panel shows the match and the changed words.
-4. Open the *Screenshot Insights Search* global page, type words from a screenshot, or paste an image with Ctrl+V.
+3. Attach a similar screenshot, or a crop of it, to a second issue. The _Screenshot Insights_ panel shows the match and the changed words.
+4. Open the _Screenshot Insights Search_ global page, type words from a screenshot, or paste an image with Ctrl+V.
 
 Limits: PNG up to 8 MB, English OCR.

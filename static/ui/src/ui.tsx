@@ -8,8 +8,7 @@ import Spinner from "@atlaskit/spinner";
 import { token } from "@atlaskit/tokens";
 import { Box, Inline, Stack } from "@atlaskit/primitives/compiled";
 
-export type Tone =
-  "information" | "success" | "warning" | "error" | "discovery";
+export type Tone = "information" | "success" | "warning" | "error" | "discovery";
 
 /** Status / empty / error message (Atlassian SectionMessage); `loading` shows a spinner instead. */
 export const Note = ({

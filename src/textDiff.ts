@@ -5,7 +5,7 @@ import { diffWords } from "diff";
 
 export type Verdict = "same" | "similar" | "different";
 
-export interface TextComparison {
+interface TextComparison {
   verdict: Verdict;
   /** Share of identical words (Jaccard) in the two texts, 0-1. */
   wordOverlap: number;
@@ -19,7 +19,7 @@ export interface TextComparison {
 export const tokenize = (text: string): string[] =>
   text.toLowerCase().match(/[a-z0-9][a-z0-9\-:./]{2,}/g) ?? [];
 
-export function overlap(a: string[], b: string[]): number {
+function overlap(a: string[], b: string[]): number {
   const setA = new Set(a);
   const setB = new Set(b);
   let common = 0;
@@ -32,36 +32,10 @@ export const cosine = (a: number[], b: number[]): number => a.reduce((s, x, i) =
 
 // Thresholds are heuristics from a handful of screenshot pairs (same page 0.93 / 0.99,
 // another page of the same app 0.13 / 0.50), not a calibrated classifier.
-export function judge(wordOverlap: number, semantic: number): Verdict {
+function judge(wordOverlap: number, semantic: number): Verdict {
   if (wordOverlap >= 0.7 && semantic >= 0.9) return "same";
   if (wordOverlap < 0.3 || semantic < 0.7) return "different";
   return "similar";
-}
-
-export function compareTexts(
-  textA: string,
-  textB: string,
-  vectorA: number[],
-  vectorB: number[],
-): TextComparison {
-  const a = tokenize(textA);
-  const b = tokenize(textB);
-  const wordOverlap = overlap(a, b);
-  const semanticSimilarity = cosine(vectorA, vectorB);
-  const removed: string[] = [];
-  const added: string[] = [];
-  for (const part of diffWords(a.join(" "), b.join(" "))) {
-    const words = part.value.trim().split(/\s+/).filter(Boolean);
-    if (part.added) added.push(...words);
-    else if (part.removed) removed.push(...words);
-  }
-  return {
-    verdict: judge(wordOverlap, semanticSimilarity),
-    wordOverlap,
-    semanticSimilarity,
-    removed,
-    added,
-  };
 }
 
 /** The text embedding input: cleaned tokens, so OCR noise does not dominate. */
@@ -123,10 +97,10 @@ function containmentOfSets(a: Set<string>, b: Set<string>): number {
 }
 
 /** Same for consecutive word pairs: words may be shared by every page of an app, phrases are not. */
-export const phraseContainment = (a: string[], b: string[]): number =>
+const phraseContainment = (a: string[], b: string[]): number =>
   containmentOfSets(shingles(a, 2), shingles(b, 2));
 
-export function containment(a: string[], b: string[]): number {
+function containment(a: string[], b: string[]): number {
   const setA = new Set(a);
   const setB = new Set(b);
   const [small, large] = setA.size <= setB.size ? [setA, setB] : [setB, setA];
