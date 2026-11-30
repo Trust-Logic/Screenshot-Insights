@@ -149,6 +149,20 @@ export async function getProgress(status?: ProgressStatus): Promise<Progress> {
   };
 }
 
+/**
+ * Whether Forge gave this invocation a realtime context token. Resolvers get one; a queue consumer
+ * or a scheduled trigger may not, and publishing without it may be accepted but not delivered.
+ */
+const hasContextToken = (): boolean => {
+  try {
+    const runtime = (globalThis as { __forge_runtime__?: { realtime?: { contextToken?: string } } })
+      .__forge_runtime__;
+    return Boolean(runtime?.realtime?.contextToken);
+  } catch {
+    return false;
+  }
+};
+
 /** Sends the current progress to the admin page. Never throws: progress must not stop indexing. */
 export async function publishProgress(status?: ProgressStatus): Promise<void> {
   try {
@@ -163,10 +177,18 @@ export async function publishProgress(status?: ProgressStatus): Promise<void> {
       { ...progress },
       signed.token ? { token: signed.token } : {},
     );
+    const context = `context token: ${hasContextToken() ? "yes" : "no"}`;
     if (result.errors) {
-      console.warn("Could not publish the progress:", JSON.stringify(result.errors));
+      console.warn("Could not publish the progress:", JSON.stringify(result.errors), context);
+    } else if (!result.eventId) {
+      // accepted, but Forge made no event out of it: nobody will receive it
+      console.warn(
+        `The progress was accepted without an event id, so it was probably not delivered (${progress.status}, ${context}, timestamp ${result.eventTimestamp ?? "none"})`,
+      );
     } else {
-      console.log(`Published the progress (${progress.status}, event ${result.eventId})`);
+      console.log(
+        `Published the progress (${progress.status}, event ${result.eventId}, ${context})`,
+      );
     }
   } catch (e) {
     console.warn("Could not publish the progress:", e);

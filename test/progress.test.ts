@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setDbResults } from "./helpers/db";
 
 const mocks = vi.hoisted(() => ({
@@ -300,7 +300,63 @@ describe("publishProgress", () => {
     counts(5, 1, 0);
     mocks.publishGlobal.mockResolvedValue({ eventId: "evt-1" });
     await publishProgress("indexing");
-    expect(log).toHaveBeenCalledWith("Published the progress (indexing, event evt-1)");
+    expect(log).toHaveBeenCalledWith(
+      "Published the progress (indexing, event evt-1, context token: no)",
+    );
+  });
+
+  it("warns when Forge accepts the event but gives it no id: it was probably not delivered", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
+    counts(5, 1, 0);
+    mocks.publishGlobal.mockResolvedValue({ eventId: null, eventTimestamp: null });
+    await publishProgress("scanning");
+    expect(warn).toHaveBeenCalledWith(
+      "The progress was accepted without an event id, so it was probably not delivered (scanning, context token: no, timestamp none)",
+    );
+    expect(log).not.toHaveBeenCalled();
+  });
+
+  describe("the realtime context token of the invocation", () => {
+    const runtime = globalThis as { __forge_runtime__?: unknown };
+    afterEach(() => {
+      delete runtime.__forge_runtime__;
+    });
+
+    it("is reported when Forge gave one", async () => {
+      const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
+      runtime.__forge_runtime__ = { realtime: { contextToken: "CTX" } };
+      counts(5, 1, 0);
+      mocks.publishGlobal.mockResolvedValue({ eventId: "evt-2" });
+      await publishProgress("idle");
+      expect(log).toHaveBeenCalledWith(
+        "Published the progress (idle, event evt-2, context token: yes)",
+      );
+    });
+
+    it("is reported as missing when the invocation has none", async () => {
+      const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
+      runtime.__forge_runtime__ = { realtime: {} };
+      counts(5, 1, 0);
+      mocks.publishGlobal.mockResolvedValue({ eventId: "evt-3" });
+      await publishProgress("idle");
+      expect(log).toHaveBeenCalledWith(
+        "Published the progress (idle, event evt-3, context token: no)",
+      );
+    });
+
+    it("is part of the log line when Forge refuses the event", async () => {
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+      runtime.__forge_runtime__ = { realtime: { contextToken: "CTX" } };
+      counts(5, 1, 0);
+      mocks.publishGlobal.mockResolvedValue({ errors: [{ message: "Unauthorized" }] });
+      await publishProgress();
+      expect(warn).toHaveBeenCalledWith(
+        "Could not publish the progress:",
+        '[{"message":"Unauthorized"}]',
+        "context token: yes",
+      );
+    });
   });
 
   it("logs the reason as JSON when Forge refuses the event", async () => {
@@ -312,6 +368,7 @@ describe("publishProgress", () => {
     expect(warn).toHaveBeenCalledWith(
       "Could not publish the progress:",
       '[{"message":"Unauthorized","status":401}]',
+      "context token: no",
     );
     expect(log).not.toHaveBeenCalled();
   });
