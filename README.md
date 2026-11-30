@@ -81,16 +81,18 @@ There is a single migration, `v1`, that creates the three tables with their inde
 
 ## Resolvers
 
-| Function         | Resolver       | Description                                                                   |
-| ---------------- | -------------- | ----------------------------------------------------------------------------- |
-| `resolver`       | `findSimilar`  | Similar images of the current issue's PNG attachments                         |
-| `resolver`       | `scanIssue`    | Queue the current issue for (re)indexing                                      |
-| `resolver`       | `linkIssue`    | Create a `Relates` link to another issue                                      |
-| `searchResolver` | `searchText`   | `{ query }` (max 200 chars)                                                   |
-| `searchResolver` | `searchImage`  | `{ imageBase64 }` (max 6 MB)                                                  |
-| `adminResolver`  | `getSettings`  | `{ windowMonths, windowOptions }`                                             |
-| `adminResolver`  | `getProgress`  | Progress snapshot from `image_index` / `index_task`; Jira administrators only |
-| `adminResolver`  | `saveSettings` | `{ windowMonths }` (3, 6 or 9); Jira administrators only                      |
+| Function         | Resolver           | Description                                                                   |
+| ---------------- | ------------------ | ----------------------------------------------------------------------------- |
+| `resolver`       | `findSimilar`      | Similar images of the current issue's PNG attachments                         |
+| `resolver`       | `scanIssue`        | Queue the current issue for (re)indexing                                      |
+| `resolver`       | `linkIssue`        | Create a `Relates` link to another issue                                      |
+| `searchResolver` | `searchText`       | `{ query }` (max 200 chars)                                                   |
+| `searchResolver` | `searchImage`      | `{ imageBase64 }` (max 6 MB)                                                  |
+| `adminResolver`  | `getSettings`      | `{ windowMonths, windowOptions }`                                             |
+| `adminResolver`  | `getProgress`      | Progress snapshot from `image_index` / `index_task`; Jira administrators only |
+| `adminResolver`  | `startIndexing`    | Starts the scan now, like the hourly trigger; Jira administrators only        |
+| `adminResolver`  | `getRealtimeToken` | Subscribe-only token for the progress channel; Jira administrators only       |
+| `adminResolver`  | `saveSettings`     | `{ windowMonths }` (3, 6 or 9); Jira administrators only                      |
 
 `handlerDebugIndex` in `src/index.ts` is a development helper (list the index, reset/re-index an issue, dump candidate metrics). It is **not** wired in `manifest.yml` (it has no authentication), so add a web trigger only temporarily if you need it.
 
@@ -187,8 +189,8 @@ The admin page shows the progress of the catch-up job: **indexed** (screenshots 
 
 - The page loads a **snapshot from the tables** at once (`getProgress`), so it is right even when no event arrives.
 - The jobs (`discoverConsumer`, `indexBatchConsumer`) send a `{ type: "admin" }` event with **`@forge/realtime`** (`publishGlobal`, in `src/progress.ts`) when a scan starts and ends and after every batch. The event carries **no data**, it only says that the state changed; the page subscribes with `realtime.subscribeGlobal`, and on the event it asks `getProgress` for the state again.
-- **No tokens, and it does not matter who receives the event:** it holds nothing, and the state itself comes from `getProgress`, which only Jira administrators can call.
-- There is **no polling**: the page reads the state at first and again on every event. The jobs send an event when a scan starts and ends and after every batch, so it arrives during the progress. The label next to the status says whether it is _Live_ (an event has arrived), _Connected_ (subscribed, nothing yet) or _Not connected_ (the subscription failed; reload the page).
+- **Signed channel, administrators only.** Subscribing needs a token, and `getRealtimeToken` issues one (subscribe-only, short-lived, renewed by the page before it expires) only to a caller with the Jira `ADMINISTER` permission. The jobs publish with a publish-only token. Forge delivers an event only when the claims of the publisher's token and of the subscriber's token match exactly, so both are signed with the same claims (`{ scope: "admin" }`, one constant in `src/progress.ts`). The event holds nothing anyway, and the state itself comes from `getProgress`, which is for administrators only.
+- There is **no polling**: the page reads the state at first and again on every event. The jobs send an event when a scan starts and ends and after every batch, so it arrives during the progress. The label next to the status says whether it is _Live_ (an event has arrived), _Connected_ (subscribed, nothing yet) or _Not connected_ (no token or no subscription; reload the page). In the job logs, `Notified the admin page: nobody was listening` means no page was subscribed at that moment (Forge gives no event id then): normal while the page is closed.
 
 ## Permissions (scopes)
 

@@ -16,6 +16,7 @@ const mocks = vi.hoisted(() => ({
   discover: vi.fn(),
   indexBatch: vi.fn(),
   getProgress: vi.fn(),
+  signSubscribeToken: vi.fn(),
   describeError: vi.fn(),
   fetchAttachments: vi.fn(),
   fetchIssueSummary: vi.fn(),
@@ -55,6 +56,7 @@ vi.mock("../src/sync", () => ({
 }));
 vi.mock("../src/progress", () => ({
   getProgress: mocks.getProgress,
+  signSubscribeToken: mocks.signSubscribeToken,
   describeError: mocks.describeError,
 }));
 vi.mock("../src/jira", async (importActual) => ({
@@ -173,9 +175,20 @@ describe("admin page resolver", () => {
     expect(mocks.startDiscovery).not.toHaveBeenCalled();
   });
 
-  it("has no resolver that hands out realtime tokens any more", async () => {
+  it("gives the realtime token only to administrators", async () => {
+    mocks.signSubscribeToken.mockResolvedValue({ channel: "c", token: "t", expiresAt: 1 });
+    asAdmin(false);
+    await expect(invoke(handlerAdmin, "getRealtimeToken")).rejects.toThrow(
+      "Only Jira administrators",
+    );
+    expect(mocks.signSubscribeToken).not.toHaveBeenCalled();
+
     asAdmin(true);
-    await expect(invoke(handlerAdmin, "getRealtimeToken")).rejects.toThrow("no definition");
+    expect(await invoke(handlerAdmin, "getRealtimeToken")).toEqual({
+      channel: "c",
+      token: "t",
+      expiresAt: 1,
+    });
   });
 });
 

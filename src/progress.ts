@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2025-2026 Vasyl Zakharchenko
 // SPDX-License-Identifier: MIT
 
-import { publishGlobal } from "@forge/realtime";
+import { publishGlobal, signRealtimeToken } from "@forge/realtime";
 import { kvs } from "@forge/kvs";
 import { gte, lt, sql } from "drizzle-orm";
 import { forgeSQL } from "./db";
@@ -20,9 +20,14 @@ export const CHAIN_STALE_MS = 10 * 60 * 1000;
 /**
  * Realtime channel of the admin page. The event is only `{ type: "admin" }`: a signal that the
  * state changed, with no data in it. The page answers it by asking the `getProgress` resolver,
- * which is for Jira administrators only, so it does not matter who else receives the event.
+ * which is for Jira administrators only.
+ *
+ * The channel is signed, and Forge delivers an event only to a subscription whose token has
+ * exactly the same claims as the token the event was published with (a mismatch means "no
+ * subscribers", an event id of null). So both tokens are made from the one constant below.
  */
 const PROGRESS_CHANNEL = "index-progress";
+const CHANNEL_CLAIMS = { scope: "admin" };
 
 /** `stalled`: tasks are waiting but no batch has reported for a while (it stopped or failed). */
 type ProgressStatus = "scanning" | "indexing" | "idle" | "stalled";
@@ -160,12 +165,24 @@ export async function getProgress(): Promise<Progress> {
  */
 export async function publishProgress(): Promise<void> {
   try {
-    const result = await publishGlobal(PROGRESS_CHANNEL, { type: "admin" });
+    const signed = await signRealtimeToken(PROGRESS_CHANNEL, CHANNEL_CLAIMS, ["publish"]);
+    if (!signed.token) {
+      // without the token the event would go to nobody: the channel is signed
+      console.warn("Could not sign the publish token:", JSON.stringify(signed.errors ?? []));
+      return;
+    }
+    const result = await publishGlobal(
+      PROGRESS_CHANNEL,
+      { type: "admin" },
+      { token: signed.token },
+    );
     // the errors are printed as JSON: a log shows nested objects as [Object]
     if (result.errors) {
       console.warn("Could not notify the admin page:", JSON.stringify(result.errors));
     } else if (!result.eventId) {
-      console.warn("The admin page notification was accepted without an event id");
+      // per the Forge docs the event id is null when no subscriber is connected: normal while the
+      // admin page is closed, it is not a failure
+      console.log("Notified the admin page: nobody was listening");
     } else {
       console.log(`Notified the admin page (event ${result.eventId})`);
     }
@@ -197,4 +214,19 @@ export async function clearError(job: JobName): Promise<void> {
   } catch (e) {
     console.warn("Could not clear the error:", e);
   }
+}
+
+/** A short-lived token that lets one administrator subscribe to the channel (subscribe only). */
+export async function signSubscribeToken(): Promise<{
+  channel: string;
+  token: string;
+  expiresAt: string | number;
+}> {
+  const { token, expiresAt, errors } = await signRealtimeToken(PROGRESS_CHANNEL, CHANNEL_CLAIMS, [
+    "subscribe",
+  ]);
+  if (!token) {
+    throw new Error(`Could not create a realtime token: ${JSON.stringify(errors ?? [])}`);
+  }
+  return { channel: PROGRESS_CHANNEL, token, expiresAt };
 }

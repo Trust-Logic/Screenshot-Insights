@@ -26,12 +26,19 @@ const idle = () => progress({ status: "idle" });
 let listener: Listener;
 let unsubscribe: ReturnType<typeof vi.fn>;
 let snapshot: Record<string, unknown>;
+let tokenResult: () => unknown;
 
 beforeEach(() => {
   snapshot = progress();
+  tokenResult = () => ({
+    channel: "index-progress",
+    token: "TOKEN",
+    expiresAt: Date.now() + 600_000,
+  });
   unsubscribe = vi.fn().mockResolvedValue(undefined);
   bridge.invoke.mockReset().mockImplementation(async (name: string) => {
     if (name === "getProgress") return snapshot;
+    if (name === "getRealtimeToken") return tokenResult();
     if (name === "startIndexing") return { started: true };
     throw new Error(`unexpected ${name}`);
   });
@@ -222,14 +229,15 @@ describe("IndexProgress: Index now", () => {
 });
 
 describe("IndexProgress: the admin event", () => {
-  it("subscribes to the channel of the admin page, with no token", async () => {
+  it("subscribes to the channel with the token the administrator was given", async () => {
     render(<IndexProgress />);
     await subscribed();
+    expect(calls("getRealtimeToken")).toBe(1);
     expect(bridge.realtime.subscribeGlobal).toHaveBeenCalledWith(
       "index-progress",
       expect.any(Function),
+      { token: "TOKEN" },
     );
-    expect(bridge.realtime.subscribeGlobal.mock.calls[0]).toHaveLength(2);
   });
 
   it("asks for the state when an admin event arrives, and shows it", async () => {
@@ -327,6 +335,18 @@ describe("IndexProgress: the admin event", () => {
     expect(await screen.findByText("Live")).toBeInTheDocument();
   });
 
+  it("keeps the snapshot and says Not connected when no token can be had", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    bridge.invoke.mockImplementation(async (name: string) => {
+      if (name === "getProgress") return snapshot;
+      throw new Error("Only Jira administrators can change these settings");
+    });
+    render(<IndexProgress />);
+    expect(await screen.findByText("Not connected")).toBeInTheDocument();
+    expect(screen.getByText(/40 indexed/)).toBeInTheDocument();
+    expect(bridge.realtime.subscribeGlobal).not.toHaveBeenCalled();
+  });
+
   it("keeps the snapshot and says Not connected when the subscription cannot be made", async () => {
     vi.spyOn(console, "error").mockImplementation(() => undefined);
     bridge.realtime.subscribeGlobal.mockRejectedValue(new Error("no realtime"));
@@ -396,6 +416,56 @@ describe("IndexProgress: no polling, only the events", () => {
   });
 });
 
+describe("IndexProgress: the token", () => {
+  const renewalAfter = async (expiresAt: unknown, waitMs: number) => {
+    vi.useFakeTimers();
+    tokenResult = () => ({ channel: "index-progress", token: "TOKEN", expiresAt });
+    render(<IndexProgress />);
+    await settle(0);
+    await settle(waitMs);
+  };
+
+  it("is renewed a minute before it expires: the old subscription ends, a new token is asked for", async () => {
+    await renewalAfter(Date.now() + 180_000, 121_000);
+    expect(unsubscribe).toHaveBeenCalledTimes(1);
+    expect(calls("getRealtimeToken")).toBe(2);
+    expect(bridge.realtime.subscribeGlobal).toHaveBeenCalledTimes(2);
+  });
+
+  it("is not renewed before that", async () => {
+    await renewalAfter(Date.now() + 180_000, 100_000);
+    expect(calls("getRealtimeToken")).toBe(1);
+    expect(unsubscribe).not.toHaveBeenCalled();
+  });
+
+  it("understands an expiry given in epoch seconds", async () => {
+    await renewalAfter(Math.floor(Date.now() / 1000) + 180, 121_000);
+    expect(calls("getRealtimeToken")).toBe(2);
+  });
+
+  it("understands an expiry given as an ISO date", async () => {
+    await renewalAfter(new Date(Date.now() + 180_000).toISOString(), 121_000);
+    expect(calls("getRealtimeToken")).toBe(2);
+  });
+
+  it("is renewed after ten minutes when the expiry cannot be read", async () => {
+    await renewalAfter("not a date", 9 * 60_000 - 1000);
+    expect(calls("getRealtimeToken")).toBe(1);
+    await settle(2000);
+    expect(calls("getRealtimeToken")).toBe(2);
+  });
+
+  it("is renewed with the same kind of subscription, so the events keep coming", async () => {
+    await renewalAfter(Date.now() + 180_000, 121_000);
+    const second = bridge.realtime.subscribeGlobal.mock.calls[1];
+    expect(second[0]).toBe("index-progress");
+    expect(second[2]).toEqual({ token: "TOKEN" });
+    act(() => listener({ type: "admin" }));
+    await settle(0);
+    expect(calls("getProgress")).toBe(2);
+  });
+});
+
 describe("IndexProgress: leaving the page", () => {
   it("ends the subscription when the page is closed", async () => {
     const { unmount } = render(<IndexProgress />);
@@ -404,6 +474,21 @@ describe("IndexProgress: leaving the page", () => {
     await waitFor(() => expect(bridge.realtime.subscribeGlobal).toHaveBeenCalled());
     unmount();
     await waitFor(() => expect(unsubscribe).toHaveBeenCalledTimes(1));
+  });
+
+  it("does not subscribe when the page was closed before the token arrived", async () => {
+    let release: (value: unknown) => void = () => undefined;
+    bridge.invoke.mockImplementation(async (name: string) => {
+      if (name === "getProgress") return snapshot;
+      return new Promise((resolve) => (release = resolve));
+    });
+    const { unmount } = render(<IndexProgress />);
+    await screen.findByText(/40 indexed/);
+    unmount();
+    await act(async () =>
+      release({ channel: "index-progress", token: "T", expiresAt: Date.now() + 600_000 }),
+    );
+    expect(bridge.realtime.subscribeGlobal).not.toHaveBeenCalled();
   });
 
   it("ends a subscription that finished connecting after the page was closed", async () => {

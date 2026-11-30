@@ -20,7 +20,7 @@ import {
   createdSince,
   getWindowCutoff,
 } from "./settings";
-import { describeError, getProgress } from "./progress";
+import { describeError, getProgress, signSubscribeToken } from "./progress";
 import { discover, indexBatch, startDiscovery } from "./sync";
 import { searchByImage, searchByText } from "./search";
 import { compareIndexed, cosine, IndexedText, StoredMatch } from "./textDiff";
@@ -248,6 +248,13 @@ adminResolver.define("getProgress", async () => {
 });
 
 // "Index now": the same scan the hourly trigger starts, so an administrator does not have to wait.
+// The token that lets this administrator follow the progress live (subscribe only). Without it
+// nobody can subscribe to the signed channel.
+adminResolver.define("getRealtimeToken", async () => {
+  await requireJiraAdmin();
+  return signSubscribeToken();
+});
+
 adminResolver.define("startIndexing", async () => {
   await requireJiraAdmin();
   await startDiscovery();

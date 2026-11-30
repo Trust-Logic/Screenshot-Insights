@@ -6,12 +6,16 @@ const mocks = vi.hoisted(() => ({
   kvsSet: vi.fn(),
   kvsDelete: vi.fn(),
   publishGlobal: vi.fn(),
+  signRealtimeToken: vi.fn(),
 }));
 vi.mock("../src/db", async () => ({ forgeSQL: (await import("./helpers/db")).forgeSQL }));
 vi.mock("@forge/kvs", () => ({
   kvs: { get: mocks.kvsGet, set: mocks.kvsSet, delete: mocks.kvsDelete },
 }));
-vi.mock("@forge/realtime", () => ({ publishGlobal: mocks.publishGlobal }));
+vi.mock("@forge/realtime", () => ({
+  publishGlobal: mocks.publishGlobal,
+  signRealtimeToken: mocks.signRealtimeToken,
+}));
 vi.mock("../src/settings", () => ({
   getWindowCutoff: async () => new Date("2026-08-30T00:00:00Z"),
 }));
@@ -22,6 +26,7 @@ import {
   getProgress,
   publishProgress,
   recordError,
+  signSubscribeToken,
 } from "../src/progress";
 
 // the three counts are read in this order: indexed, pending, failed
@@ -37,6 +42,7 @@ beforeEach(() => {
   mocks.kvsSet.mockReset().mockResolvedValue(undefined);
   mocks.kvsDelete.mockReset().mockResolvedValue(undefined);
   mocks.publishGlobal.mockReset().mockResolvedValue({ eventId: "1" });
+  mocks.signRealtimeToken.mockReset().mockResolvedValue({ token: "TOKEN", expiresAt: 123 });
 });
 
 describe("getProgress", () => {
@@ -279,15 +285,44 @@ describe("publishProgress", () => {
     vi.spyOn(console, "warn").mockImplementation(() => undefined);
   });
 
-  it("only tells the admin page that something changed: no data, no token", async () => {
+  it("only tells the admin page that something changed, with a publish-only token", async () => {
     await publishProgress();
+    expect(mocks.signRealtimeToken).toHaveBeenCalledWith("index-progress", { scope: "admin" }, [
+      "publish",
+    ]);
     expect(mocks.publishGlobal).toHaveBeenCalledOnce();
-    expect(mocks.publishGlobal.mock.calls[0]).toEqual(["index-progress", { type: "admin" }]);
+    expect(mocks.publishGlobal.mock.calls[0]).toEqual([
+      "index-progress",
+      { type: "admin" },
+      { token: "TOKEN" },
+    ]);
+  });
+
+  it("signs the publisher's and the subscriber's token with exactly the same claims", async () => {
+    // Forge delivers an event only when the claims of both tokens match exactly
+    await publishProgress();
+    await signSubscribeToken();
+    const [publishCall, subscribeCall] = mocks.signRealtimeToken.mock.calls;
+    expect(publishCall[0]).toBe(subscribeCall[0]);
+    expect(publishCall[1]).toEqual(subscribeCall[1]);
+    expect(publishCall[1]).toEqual({ scope: "admin" });
+    expect(publishCall[2]).toEqual(["publish"]);
+    expect(subscribeCall[2]).toEqual(["subscribe"]);
   });
 
   it("does not read the tables: the page asks for the state itself", async () => {
     await publishProgress();
     expect(mocks.kvsGet).not.toHaveBeenCalled();
+  });
+
+  it("does not publish without a token, because nobody could receive it, and logs why as JSON", async () => {
+    mocks.signRealtimeToken.mockResolvedValue({ token: null, errors: [{ message: "denied" }] });
+    await publishProgress();
+    expect(mocks.publishGlobal).not.toHaveBeenCalled();
+    expect(console.warn).toHaveBeenCalledWith(
+      "Could not sign the publish token:",
+      '[{"message":"denied"}]',
+    );
   });
 
   it("logs that the page was notified, with the event id", async () => {
@@ -296,13 +331,11 @@ describe("publishProgress", () => {
     expect(console.log).toHaveBeenCalledWith("Notified the admin page (event evt-1)");
   });
 
-  it("warns when Forge accepts the event but gives it no id", async () => {
+  it("logs, without a warning, that nobody was listening when the event has no id (no subscriber)", async () => {
     mocks.publishGlobal.mockResolvedValue({ eventId: null, eventTimestamp: null });
     await publishProgress();
-    expect(console.warn).toHaveBeenCalledWith(
-      "The admin page notification was accepted without an event id",
-    );
-    expect(console.log).not.toHaveBeenCalled();
+    expect(console.log).toHaveBeenCalledWith("Notified the admin page: nobody was listening");
+    expect(console.warn).not.toHaveBeenCalled();
   });
 
   it("logs the reason as JSON when Forge refuses the event", async () => {
@@ -322,5 +355,25 @@ describe("publishProgress", () => {
       "Could not notify the admin page:",
       expect.any(Error),
     );
+    mocks.signRealtimeToken.mockRejectedValue(new Error("realtime down"));
+    await expect(publishProgress()).resolves.toBeUndefined();
+  });
+});
+
+describe("signSubscribeToken", () => {
+  it("returns a subscribe-only token for the channel", async () => {
+    expect(await signSubscribeToken()).toEqual({
+      channel: "index-progress",
+      token: "TOKEN",
+      expiresAt: 123,
+    });
+    expect(mocks.signRealtimeToken).toHaveBeenCalledWith("index-progress", { scope: "admin" }, [
+      "subscribe",
+    ]);
+  });
+
+  it("throws when no token can be signed", async () => {
+    mocks.signRealtimeToken.mockResolvedValue({ token: null, errors: [{ message: "denied" }] });
+    await expect(signSubscribeToken()).rejects.toThrow("Could not create a realtime token");
   });
 });

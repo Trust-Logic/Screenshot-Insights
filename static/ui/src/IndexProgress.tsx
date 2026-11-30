@@ -27,10 +27,21 @@ interface Progress {
   at: string;
 }
 
+const REFRESH_BEFORE_EXPIRY_MS = 60_000;
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
-/** The channel of the admin page; its events carry no data, they only say "the state changed". */
-const CHANNEL = "index-progress";
+interface RealtimeToken {
+  channel: string;
+  token: string;
+  expiresAt: string | number;
+}
+
+/** Token expiry as epoch milliseconds (accepts seconds, milliseconds or an ISO string). */
+const expiryMs = (expiresAt: string | number): number => {
+  const value = typeof expiresAt === "number" ? expiresAt : Date.parse(expiresAt);
+  if (!Number.isFinite(value)) return Date.now() + 10 * 60_000;
+  return value < 1e12 ? value * 1000 : value;
+};
 
 /** Sent by Forge when the subscription is ready: a plain string, not an event of ours. */
 const SUBSCRIPTION_STARTED = "SUBSCRIPTION_STARTED";
@@ -103,39 +114,57 @@ export const IndexProgress = () => {
   }, [show]);
 
   // The realtime event carries no data: it says "the state changed", and the page then asks the
-  // getProgress resolver (administrators only), so it does not matter who else receives the event.
+  // getProgress resolver. The channel is signed: the token comes from an administrators-only
+  // resolver and is renewed before it expires.
   useEffect(() => {
     let cancelled = false;
     let subscription: { unsubscribe: () => Promise<void> } | undefined;
-    realtime
-      .subscribeGlobal<Record<string, unknown>>(CHANNEL, (payload, subscriptionError) => {
-        if (subscriptionError) {
-          console.error("The progress subscription failed:", subscriptionError);
-          setLive(false);
-          return;
-        }
-        if (payload === SUBSCRIPTION_STARTED) {
-          setLive(true);
-        } else if (isAdminEvent(payload)) {
-          setLive(true);
-          setReceived(true);
-          refresh();
-        }
-      })
-      .then((next) => {
+    let renewTimer: ReturnType<typeof setTimeout> | undefined;
+
+    const connect = async () => {
+      try {
+        const { channel, token, expiresAt } = await call<RealtimeToken>("getRealtimeToken");
+        if (cancelled) return;
+        const next = await realtime.subscribeGlobal<Record<string, unknown>>(
+          channel,
+          (payload, subscriptionError) => {
+            if (subscriptionError) {
+              console.error("The progress subscription failed:", subscriptionError);
+              setLive(false);
+              return;
+            }
+            if (payload === SUBSCRIPTION_STARTED) {
+              setLive(true);
+            } else if (isAdminEvent(payload)) {
+              setLive(true);
+              setReceived(true);
+              refresh();
+            }
+          },
+          { token },
+        );
         if (cancelled) {
           void next.unsubscribe();
           return;
         }
         subscription = next;
         setLive(true);
-      })
-      .catch((e) => {
+        const wait = Math.max(30_000, expiryMs(expiresAt) - Date.now() - REFRESH_BEFORE_EXPIRY_MS);
+        renewTimer = setTimeout(async () => {
+          await subscription?.unsubscribe();
+          subscription = undefined;
+          if (!cancelled) void connect();
+        }, wait);
+      } catch (e) {
         console.error(e);
         setLive(false);
-      });
+      }
+    };
+    // oxlint-disable-next-line react/set-state-in-effect
+    void connect();
     return () => {
       cancelled = true;
+      if (renewTimer) clearTimeout(renewTimer);
       void subscription?.unsubscribe();
     };
   }, [refresh]);
