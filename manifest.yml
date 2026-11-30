@@ -36,7 +36,17 @@ modules:
       events:
         - avi:forge:installed:app
         - avi:forge:upgraded:app
+  scheduledTrigger:
+    - key: hourly-index-scan
+      function: onSchedule
+      interval: hour
   consumer:
+    - key: discover-consumer
+      queue: discover-queue
+      function: discoverConsumer
+    - key: index-batch-consumer
+      queue: index-batch-queue
+      function: indexBatchConsumer
     - key: index-consumer
       queue: index-queue
       function: indexConsumer
@@ -59,6 +69,17 @@ modules:
     # OCR + embeddings in their own function, so the models never share memory with the panel resolver
     - key: indexConsumer
       handler: index.handlerIndexQueue
+      timeoutSeconds: 300
+    # hourly: only puts a scan on the discover queue
+    - key: onSchedule
+      handler: index.handlerSchedule
+    # finds the images that are not indexed and marks them as index tasks
+    - key: discoverConsumer
+      handler: index.handlerDiscover
+      timeoutSeconds: 300
+    # OCR + embeddings of one batch of tasks, then queues the next batch
+    - key: indexBatchConsumer
+      handler: index.handlerIndexBatch
       timeoutSeconds: 300
     - key: runSchemaMigration
       handler: index.handlerMigration

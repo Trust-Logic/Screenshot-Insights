@@ -1,0 +1,419 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { setDbResults } from "./helpers/db";
+
+const mocks = vi.hoisted(() => ({
+  pushed: [] as { key: string; event: Record<string, unknown> }[],
+  requestJira: vi.fn(),
+  kvsGet: vi.fn(),
+  kvsSet: vi.fn(),
+  applySchemaMigrations: vi.fn(),
+  findCandidates: vi.fn(),
+  searchByText: vi.fn(),
+  searchByImage: vi.fn(),
+  indexIssue: vi.fn(),
+  startDiscovery: vi.fn(),
+  discover: vi.fn(),
+  indexBatch: vi.fn(),
+  getProgress: vi.fn(),
+  signSubscribeToken: vi.fn(),
+  fetchAttachments: vi.fn(),
+  fetchIssueSummary: vi.fn(),
+}));
+
+vi.mock("../src/db", async () => ({ forgeSQL: (await import("./helpers/db")).forgeSQL }));
+vi.mock("@forge/api", async (importActual) => {
+  const actual = await importActual<typeof import("@forge/api")>();
+  const client = () => ({ requestJira: mocks.requestJira });
+  return { ...actual, default: { asUser: client, asApp: client } };
+});
+vi.mock("@forge/events", () => ({
+  Queue: class {
+    constructor(private readonly options: { key: string }) {}
+    push(event: Record<string, unknown>) {
+      mocks.pushed.push({ key: this.options.key, event });
+      return Promise.resolve({ jobId: "1" });
+    }
+  },
+}));
+vi.mock("@forge/kvs", () => ({ kvs: { get: mocks.kvsGet, set: mocks.kvsSet } }));
+vi.mock("forge-sql-orm", async (importActual) => ({
+  ...(await importActual<typeof import("forge-sql-orm")>()),
+  applySchemaMigrations: mocks.applySchemaMigrations,
+}));
+vi.mock("../src/candidates", () => ({ findCandidates: mocks.findCandidates }));
+vi.mock("../src/search", () => ({
+  searchByText: mocks.searchByText,
+  searchByImage: mocks.searchByImage,
+}));
+vi.mock("../src/indexer", () => ({ indexIssue: mocks.indexIssue }));
+vi.mock("../src/sync", () => ({
+  startDiscovery: mocks.startDiscovery,
+  discover: mocks.discover,
+  indexBatch: mocks.indexBatch,
+}));
+vi.mock("../src/progress", () => ({
+  getProgress: mocks.getProgress,
+  signSubscribeToken: mocks.signSubscribeToken,
+}));
+vi.mock("../src/jira", async (importActual) => ({
+  ...(await importActual<typeof import("../src/jira")>()),
+  fetchAttachments: mocks.fetchAttachments,
+  fetchIssueSummary: mocks.fetchIssueSummary,
+}));
+
+import {
+  handler,
+  handlerAdmin,
+  handlerDiscover,
+  handlerIndexBatch,
+  handlerIndexQueue,
+  handlerIssueEvent,
+  handlerMigration,
+  handlerSchedule,
+  handlerSearch,
+} from "../src/index";
+
+type Definitions = typeof handler;
+const invoke = (
+  definitions: Definitions,
+  functionKey: string,
+  payload: unknown = {},
+  context: unknown = {},
+) =>
+  definitions(
+    { call: { functionKey, payload }, context } as unknown as Parameters<Definitions>[0],
+    {} as Parameters<Definitions>[1],
+  );
+
+const respond = (body: unknown, ok = true, status = 200) => ({
+  ok,
+  status,
+  json: async () => body,
+});
+const asAdmin = (admin: boolean) =>
+  mocks.requestJira.mockResolvedValue(
+    respond({ permissions: { ADMINISTER: { havePermission: admin } } }),
+  );
+const issue = (key = "KEY-1") => ({ extension: { issue: { key } } });
+
+beforeEach(() => {
+  mocks.pushed.length = 0;
+  for (const mock of Object.values(mocks)) if (typeof mock === "function") mock.mockReset();
+  mocks.kvsGet.mockResolvedValue(undefined);
+  setDbResults();
+  vi.spyOn(console, "log").mockImplementation(() => undefined);
+});
+
+describe("admin page resolver", () => {
+  it("shows the settings to anyone: the window and its options", async () => {
+    mocks.kvsGet.mockResolvedValue(6);
+    expect(await invoke(handlerAdmin, "getSettings")).toEqual({
+      windowMonths: 6,
+      windowOptions: [3, 6, 9],
+    });
+  });
+
+  it("defaults to 3 months", async () => {
+    expect(await invoke(handlerAdmin, "getSettings")).toMatchObject({ windowMonths: 3 });
+  });
+
+  it("saves a valid window for an administrator", async () => {
+    asAdmin(true);
+    expect(await invoke(handlerAdmin, "saveSettings", { windowMonths: 9 })).toEqual({
+      windowMonths: 9,
+    });
+    expect(mocks.kvsSet).toHaveBeenCalledWith("index_window_months", 9);
+  });
+
+  it("does not save for a user who is not an administrator", async () => {
+    asAdmin(false);
+    await expect(invoke(handlerAdmin, "saveSettings", { windowMonths: 9 })).rejects.toThrow(
+      "Only Jira administrators",
+    );
+    expect(mocks.kvsSet).not.toHaveBeenCalled();
+  });
+
+  it("does not trust the answer when Jira cannot check the permission", async () => {
+    mocks.requestJira.mockResolvedValue(respond({}, false, 500));
+    await expect(invoke(handlerAdmin, "saveSettings", { windowMonths: 9 })).rejects.toThrow(
+      "Only Jira administrators",
+    );
+  });
+
+  it.each([5, 0, "abc", null])("refuses the window %s", async (windowMonths) => {
+    asAdmin(true);
+    await expect(invoke(handlerAdmin, "saveSettings", { windowMonths })).rejects.toThrow(
+      "Choose one of 3, 6, 9 months",
+    );
+    expect(mocks.kvsSet).not.toHaveBeenCalled();
+  });
+
+  it("gives the progress only to administrators", async () => {
+    mocks.getProgress.mockResolvedValue({ indexed: 1 });
+    asAdmin(false);
+    await expect(invoke(handlerAdmin, "getProgress")).rejects.toThrow("Only Jira administrators");
+    expect(mocks.getProgress).not.toHaveBeenCalled();
+
+    asAdmin(true);
+    expect(await invoke(handlerAdmin, "getProgress")).toEqual({ indexed: 1 });
+  });
+
+  it("gives the realtime token only to administrators", async () => {
+    mocks.signSubscribeToken.mockResolvedValue({ channel: "c", token: "t", expiresAt: 1 });
+    asAdmin(false);
+    await expect(invoke(handlerAdmin, "getRealtimeToken")).rejects.toThrow(
+      "Only Jira administrators",
+    );
+    expect(mocks.signSubscribeToken).not.toHaveBeenCalled();
+
+    asAdmin(true);
+    expect(await invoke(handlerAdmin, "getRealtimeToken")).toEqual({
+      channel: "c",
+      token: "t",
+      expiresAt: 1,
+    });
+  });
+});
+
+describe("issue panel resolver", () => {
+  it("queues the issue for indexing on scanIssue", async () => {
+    await invoke(handler, "scanIssue", {}, issue("KEY-7"));
+    expect(mocks.pushed).toEqual([{ key: "index-queue", event: { body: { issueKey: "KEY-7" } } }]);
+  });
+
+  it("only works from an issue panel", async () => {
+    await expect(invoke(handler, "scanIssue", {}, {})).rejects.toThrow("issue panel");
+  });
+
+  it("links the issues with a Relates link", async () => {
+    mocks.requestJira.mockResolvedValue(respond({}));
+    await invoke(handler, "linkIssue", { issueKey: "KEY-2" }, issue("KEY-1"));
+    const [route, init] = mocks.requestJira.mock.calls[0];
+    expect(String((route as { value: string }).value)).toContain("/rest/api/3/issueLink");
+    expect(init.method).toBe("POST");
+    expect(JSON.parse(init.body)).toEqual({
+      type: { name: "Relates" },
+      inwardIssue: { key: "KEY-2" },
+      outwardIssue: { key: "KEY-1" },
+    });
+  });
+
+  it("fails when the link cannot be created", async () => {
+    mocks.requestJira.mockResolvedValue(respond({}, false, 403));
+    await expect(
+      invoke(handler, "linkIssue", { issueKey: "KEY-2" }, issue("KEY-1")),
+    ).rejects.toThrow("Could not link the issues (403)");
+  });
+
+  describe("findSimilar", () => {
+    const recent = new Date().toISOString();
+    const png = (id: string, over: Record<string, unknown> = {}) => ({
+      id,
+      filename: `${id}.png`,
+      mimeType: "image/png",
+      size: 1000,
+      created: recent,
+      ...over,
+    });
+    const page = "dashboard project settings billing invoices members permissions audit export";
+
+    it("has nothing to show for an issue without screenshots", async () => {
+      mocks.fetchAttachments.mockResolvedValue([]);
+      expect(await invoke(handler, "findSimilar", {}, issue())).toEqual({
+        imageCount: 0,
+        pending: 0,
+        matches: [],
+      });
+    });
+
+    it("ignores screenshots older than the window, so they are never pending", async () => {
+      mocks.fetchAttachments.mockResolvedValue([
+        png("old", { created: "2020-01-01T00:00:00.000+0000" }),
+      ]);
+      expect(await invoke(handler, "findSimilar", {}, issue())).toMatchObject({
+        imageCount: 0,
+        pending: 0,
+      });
+    });
+
+    it("counts the screenshots that are not indexed yet as pending", async () => {
+      mocks.fetchAttachments.mockResolvedValue([png("a1")]);
+      setDbResults([]);
+      expect(await invoke(handler, "findSimilar", {}, issue())).toEqual({
+        imageCount: 1,
+        pending: 1,
+        matches: [],
+      });
+    });
+
+    it("returns the match in another issue with its link state", async () => {
+      mocks.fetchAttachments.mockResolvedValue([png("a1")]);
+      setDbResults([
+        {
+          attachmentId: "a1",
+          filename: "a1.png",
+          tokens: page,
+          errorTokens: "",
+          embedding: [1, 0],
+        },
+      ]);
+      mocks.findCandidates.mockResolvedValue([
+        {
+          attachmentId: "b1",
+          issueKey: "KEY-2",
+          filename: "b1.png",
+          tokens: page,
+          errorTokens: "",
+          embedding: [1, 0],
+          chunkSimilarity: 0.95,
+        },
+      ]);
+      mocks.fetchIssueSummary.mockResolvedValue({ summary: "Same screen", status: "Open" });
+      mocks.requestJira.mockResolvedValue(
+        respond({ fields: { issuelinks: [{ outwardIssue: { key: "KEY-2" } }] } }),
+      );
+
+      const result = (await invoke(handler, "findSimilar", {}, issue("KEY-1"))) as {
+        imageCount: number;
+        pending: number;
+        matches: Record<string, unknown>[];
+      };
+      expect(result.pending).toBe(0);
+      expect(result.matches).toHaveLength(1);
+      expect(result.matches[0]).toMatchObject({
+        issueKey: "KEY-2",
+        summary: "Same screen",
+        verdict: "same",
+        alreadyLinked: true,
+        attachmentId: "a1",
+        matchAttachmentId: "b1",
+      });
+      expect(mocks.findCandidates.mock.calls[0][1]).toBe("KEY-1");
+    });
+
+    it("drops a match in an issue the user cannot see", async () => {
+      mocks.fetchAttachments.mockResolvedValue([png("a1")]);
+      setDbResults([
+        {
+          attachmentId: "a1",
+          filename: "a1.png",
+          tokens: page,
+          errorTokens: "",
+          embedding: [1, 0],
+        },
+      ]);
+      mocks.findCandidates.mockResolvedValue([
+        {
+          attachmentId: "b1",
+          issueKey: "KEY-2",
+          filename: "b1.png",
+          tokens: page,
+          errorTokens: "",
+          embedding: [1, 0],
+          chunkSimilarity: 0.95,
+        },
+      ]);
+      mocks.fetchIssueSummary.mockResolvedValue(null);
+      mocks.requestJira.mockResolvedValue(respond({ fields: { issuelinks: [] } }));
+      const result = (await invoke(handler, "findSimilar", {}, issue())) as { matches: unknown[] };
+      expect(result.matches).toEqual([]);
+    });
+
+    it("does not show a weak match", async () => {
+      mocks.fetchAttachments.mockResolvedValue([png("a1")]);
+      setDbResults([
+        {
+          attachmentId: "a1",
+          filename: "a1.png",
+          tokens: page,
+          errorTokens: "",
+          embedding: [1, 0],
+        },
+      ]);
+      mocks.findCandidates.mockResolvedValue([
+        {
+          attachmentId: "b1",
+          issueKey: "KEY-2",
+          filename: "b1.png",
+          tokens: "login password forgot register welcome email account",
+          errorTokens: "",
+          embedding: [0, 1],
+          chunkSimilarity: 0.2,
+        },
+      ]);
+      const result = (await invoke(handler, "findSimilar", {}, issue())) as { matches: unknown[] };
+      expect(result.matches).toEqual([]);
+    });
+  });
+});
+
+describe("search page resolver", () => {
+  it("cuts the query to 200 characters", async () => {
+    mocks.searchByText.mockResolvedValue({ results: [] });
+    await invoke(handlerSearch, "searchText", { query: "x".repeat(500) });
+    expect(mocks.searchByText).toHaveBeenCalledWith("x".repeat(200));
+  });
+
+  it("searches by a screenshot", async () => {
+    mocks.searchByImage.mockResolvedValue({ results: [] });
+    await invoke(handlerSearch, "searchImage", {
+      imageBase64: Buffer.from("png-bytes").toString("base64"),
+    });
+    expect(mocks.searchByImage.mock.calls[0][0].toString()).toBe("png-bytes");
+  });
+
+  it("refuses an empty image and an image over 6 MB", async () => {
+    await expect(invoke(handlerSearch, "searchImage", { imageBase64: "" })).rejects.toThrow("6 MB");
+    const big = Buffer.alloc(6 * 1024 * 1024 + 1).toString("base64");
+    await expect(invoke(handlerSearch, "searchImage", { imageBase64: big })).rejects.toThrow(
+      "6 MB",
+    );
+    expect(mocks.searchByImage).not.toHaveBeenCalled();
+  });
+});
+
+describe("triggers and consumers", () => {
+  it("queues an issue when it is created or updated", async () => {
+    await handlerIssueEvent({ issue: { key: "KEY-3" } });
+    expect(mocks.pushed).toEqual([{ key: "index-queue", event: { body: { issueKey: "KEY-3" } } }]);
+  });
+
+  it("ignores an event without an issue key", async () => {
+    await handlerIssueEvent({});
+    expect(mocks.pushed).toEqual([]);
+  });
+
+  it("indexes the issue of a queue message", async () => {
+    mocks.indexIssue.mockResolvedValue(2);
+    await handlerIndexQueue({ body: { issueKey: "KEY-3" } });
+    expect(mocks.indexIssue).toHaveBeenCalledWith("KEY-3");
+  });
+
+  it("ignores a queue message without an issue key", async () => {
+    await handlerIndexQueue({ body: {} });
+    expect(mocks.indexIssue).not.toHaveBeenCalled();
+  });
+
+  it("starts the hourly scan from the scheduled trigger", async () => {
+    await handlerSchedule();
+    expect(mocks.startDiscovery).toHaveBeenCalledOnce();
+  });
+
+  it("continues a scan from its page token", async () => {
+    await handlerDiscover({ body: { pageToken: "T" } });
+    expect(mocks.discover).toHaveBeenCalledWith("T");
+    await handlerDiscover({ body: {} });
+    expect(mocks.discover).toHaveBeenLastCalledWith(undefined);
+  });
+
+  it("runs one batch from the batch queue", async () => {
+    await handlerIndexBatch();
+    expect(mocks.indexBatch).toHaveBeenCalledOnce();
+  });
+
+  it("applies the schema migrations", async () => {
+    mocks.applySchemaMigrations.mockResolvedValue({ ok: true });
+    await handlerMigration();
+    expect(mocks.applySchemaMigrations).toHaveBeenCalledOnce();
+  });
+});

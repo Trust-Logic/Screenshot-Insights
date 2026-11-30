@@ -20,6 +20,8 @@ import {
   createdSince,
   getWindowCutoff,
 } from "./settings";
+import { getProgress, signSubscribeToken } from "./progress";
+import { discover, indexBatch, startDiscovery } from "./sync";
 import { searchByImage, searchByText } from "./search";
 import { compareIndexed, cosine, IndexedText, StoredMatch } from "./textDiff";
 
@@ -238,6 +240,18 @@ adminResolver.define("getSettings", async () => ({
   windowOptions: [...WINDOW_MONTH_OPTIONS],
 }));
 
+// Progress of the catch-up job: a snapshot from the tables, and a token to follow it live. Both
+// are for Jira administrators only; without the token nobody can subscribe to the channel.
+adminResolver.define("getProgress", async () => {
+  await requireJiraAdmin();
+  return getProgress();
+});
+
+adminResolver.define("getRealtimeToken", async () => {
+  await requireJiraAdmin();
+  return signSubscribeToken();
+});
+
 adminResolver.define("saveSettings", async (req: Request<{ windowMonths: number }>) => {
   await requireJiraAdmin();
   const months = Number(req.payload.windowMonths);
@@ -266,6 +280,14 @@ export const handlerIndexQueue = async (event: { body: { issueKey?: string } }):
     console.log(`Indexed ${await indexIssue(issueKey)} new image(s) of ${issueKey}`);
   }
 };
+
+// Hourly scheduled trigger -> discover queue -> index-batch queue (see src/sync.ts).
+export const handlerSchedule = async (): Promise<void> => startDiscovery();
+
+export const handlerDiscover = async (event: { body: { pageToken?: string } }): Promise<void> =>
+  discover(event.body?.pageToken);
+
+export const handlerIndexBatch = async (): Promise<void> => indexBatch();
 
 // --- development helper: run the indexing for one issue synchronously and see the result/error.
 // The URL has no authentication, so it only indexes (idempotent) and returns counts and errors.

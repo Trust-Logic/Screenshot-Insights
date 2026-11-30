@@ -53,6 +53,10 @@ jobs:
       - name: Type-check
         run: npm run build:ci
 
+      # backend, AI sidecar and Custom UI; the lcov reports go to SonarCloud
+      - name: Tests (vitest) with coverage
+        run: npm run test:coverage
+
       - name: SonarCloud analysis
         uses: SonarSource/sonarqube-scan-action@v6
         env:

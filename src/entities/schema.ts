@@ -73,3 +73,30 @@ export const imageChunk = mysqlTable(
     index("idx_image_chunk_created").on(table.createdAt),
   ],
 );
+
+/**
+ * Screenshots found by the hourly scan that are not indexed yet. The batch indexer takes them
+ * `BATCH_SIZE` at a time and deletes a row once the image is indexed. A row with too many failed
+ * attempts is kept (so the scan does not add it again) but is not retried.
+ */
+export const indexTask = mysqlTable(
+  "index_task",
+  {
+    id: uuidBinary("id")
+      .notNull()
+      .$defaultFn(() => randomUUID()),
+    attachmentId: varchar("attachment_id", { length: 64 }).notNull(),
+    issueKey: varchar("issue_key", { length: 64 }).notNull(),
+    filename: varchar({ length: 255 }).notNull(),
+    attempts: int().notNull().default(0),
+    /** When the attachment was created in Jira. */
+    createdAt: forgeDateTimeString("created_at")
+      .notNull()
+      .default(sql`CURRENT_TIMESTAMP`),
+  },
+  (table) => [
+    primaryKey({ columns: [table.id], name: "id" }),
+    uniqueIndex("uq_index_task_attachment").on(table.attachmentId),
+    index("idx_index_task_created").on(table.createdAt),
+  ],
+);

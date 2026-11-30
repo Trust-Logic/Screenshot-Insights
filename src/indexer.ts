@@ -43,6 +43,85 @@ async function saveChunks(rows: ChunkRow[]): Promise<void> {
   }
 }
 
+export interface IndexFile {
+  attachmentId: string;
+  issueKey: string;
+  filename: string;
+  /** When the attachment was created in Jira. */
+  created: Date;
+}
+
+/** Images downloaded and read (OCR) together; also the granularity of the time budget. */
+const GROUP_SIZE = 5;
+
+/**
+ * OCR + embeddings of the given images, stored in the index. Returns the attachments that are now
+ * indexed (`done`) and those that could not be read (`failed`). Images left when `deadline` has
+ * passed are in neither list, so the caller can pick them up again.
+ */
+export async function indexFiles(
+  files: IndexFile[],
+  deadline = Number.POSITIVE_INFINITY,
+): Promise<{ done: string[]; failed: string[] }> {
+  const done: string[] = [];
+  const failed: string[] = [];
+  const ai = await getAi();
+  for (let from = 0; from < files.length; from += GROUP_SIZE) {
+    if (Date.now() > deadline) break;
+    const group = files.slice(from, from + GROUP_SIZE);
+    const downloaded = await Promise.all(
+      group.map(async (file) => {
+        try {
+          return await downloadAttachment(file.attachmentId, "app");
+        } catch (e) {
+          console.warn(`Could not download ${file.attachmentId}:`, e);
+          return null;
+        }
+      }),
+    );
+    const readable = group.filter((_, i) => downloaded[i]);
+    for (const file of group) if (!readable.includes(file)) failed.push(file.attachmentId);
+    if (readable.length === 0) continue;
+
+    let texts: string[];
+    try {
+      texts = await ai.recognizeTexts(downloaded.filter((b): b is Buffer => b !== null));
+    } catch (e) {
+      console.warn("OCR failed for a group of images:", e);
+      failed.push(...readable.map((f) => f.attachmentId));
+      continue;
+    }
+    for (const [i, file] of readable.entries()) {
+      const tokens = tokenize(texts[i]).join(" ");
+      const embedding = await ai.getVector(embeddingInput(texts[i]));
+      try {
+        await forgeSQL.insert(imageIndex).values([
+          {
+            attachmentId: file.attachmentId,
+            issueKey: file.issueKey,
+            filename: file.filename.slice(0, 255),
+            tokens,
+            errorTokens: extractErrorTokens(texts[i]).join(" "),
+            fullText: cleanText(texts[i]),
+            embedding,
+            createdAt: file.created,
+          },
+        ]);
+      } catch (e) {
+        // a concurrent run indexed the same attachment first (unique key); it is indexed
+        console.warn(`Could not index attachment ${file.attachmentId}:`, e);
+        done.push(file.attachmentId);
+        continue;
+      }
+      await saveChunks(
+        await chunkRows(file.attachmentId, file.issueKey, tokens, embedding, file.created),
+      );
+      done.push(file.attachmentId);
+    }
+  }
+  return { done, failed };
+}
+
 /**
  * Indexes the PNG attachments of an issue that are not in the index yet (OCR + embeddings).
  * Idempotent, so it is safe to run on every issue event. Returns the number of new images.
@@ -68,38 +147,13 @@ export async function indexIssue(issueKey: string): Promise<number> {
     );
   const knownIds = new Set(known.map((row) => row.attachmentId));
   const fresh = images.filter((a) => !knownIds.has(a.id));
-  if (fresh.length === 0) {
-    return 0;
-  }
-
-  const ai = await getAi();
-  const buffers = await Promise.all(fresh.map((a) => downloadAttachment(a.id, "app")));
-  const texts = await ai.recognizeTexts(buffers);
-  let inserted = 0;
-  for (const [i, attachment] of fresh.entries()) {
-    const createdAt = new Date(attachment.created);
-    const tokens = tokenize(texts[i]).join(" ");
-    const embedding = await ai.getVector(embeddingInput(texts[i]));
-    try {
-      await forgeSQL.insert(imageIndex).values([
-        {
-          attachmentId: attachment.id,
-          issueKey,
-          filename: attachment.filename.slice(0, 255),
-          tokens,
-          errorTokens: extractErrorTokens(texts[i]).join(" "),
-          fullText: cleanText(texts[i]),
-          embedding,
-          createdAt,
-        },
-      ]);
-      inserted++;
-    } catch (e) {
-      // a concurrent event indexed the same attachment first (unique key); nothing to do
-      console.warn(`Could not index attachment ${attachment.id}:`, e);
-      continue;
-    }
-    await saveChunks(await chunkRows(attachment.id, issueKey, tokens, embedding, createdAt));
-  }
-  return inserted;
+  const { done } = await indexFiles(
+    fresh.map((a) => ({
+      attachmentId: a.id,
+      issueKey,
+      filename: a.filename,
+      created: new Date(a.created),
+    })),
+  );
+  return done.length;
 }

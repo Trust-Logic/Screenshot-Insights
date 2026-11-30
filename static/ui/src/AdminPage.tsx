@@ -7,6 +7,7 @@ import Heading from "@atlaskit/heading";
 import { RadioGroup } from "@atlaskit/radio";
 import { Stack } from "@atlaskit/primitives/compiled";
 import { call } from "./api";
+import { IndexProgress } from "./IndexProgress";
 import { Muted, Note } from "./ui";
 
 interface Settings {
@@ -53,6 +54,7 @@ export const AdminPage = () => {
   return (
     <Stack space="space.200">
       <Heading size="large">Screenshot Insights</Heading>
+      <IndexProgress />
       <Stack space="space.100">
         <Heading size="small" id="window-label">
           Look back

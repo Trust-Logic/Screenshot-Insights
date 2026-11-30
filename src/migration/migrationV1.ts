@@ -24,5 +24,13 @@ export default (migrationRunner: MigrationRunner): MigrationRunner => {
     .enqueue(
       "v1_MIGRATION5",
       "CREATE INDEX `idx_image_chunk_created` ON `image_chunk` (`created_at`)",
+    )
+    .enqueue(
+      "v1_MIGRATION6",
+      "CREATE TABLE `index_task` ( `id` VARBINARY(16) NOT NULL, `attachment_id` VARCHAR(64) NOT NULL, `issue_key` VARCHAR(64) NOT NULL, `filename` VARCHAR(255) NOT NULL, `attempts` int NOT NULL DEFAULT 0, `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, CONSTRAINT `id` PRIMARY KEY(`id`), CONSTRAINT `uq_index_task_attachment` UNIQUE(`attachment_id`) )",
+    )
+    .enqueue(
+      "v1_MIGRATION7",
+      "CREATE INDEX `idx_index_task_created` ON `index_task` (`created_at`)",
     );
 };

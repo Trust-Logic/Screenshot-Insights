@@ -1,0 +1,27 @@
+// SPDX-FileCopyrightText: 2025-2026 Vasyl Zakharchenko
+// SPDX-License-Identifier: MIT
+
+import { resolve } from "node:path";
+import { defineConfig } from "vitest/config";
+
+export default defineConfig({
+  resolve: {
+    alias: {
+      // the sidecar's own dependencies are not needed (or installed) for the unit tests
+      "@huggingface/transformers": resolve(import.meta.dirname, "test/stubs/transformers.ts"),
+      "tesseract.js": resolve(import.meta.dirname, "test/stubs/tesseract.ts"),
+    },
+  },
+  test: {
+    include: ["test/**/*.test.ts"],
+    environment: "node",
+    restoreMocks: true,
+    coverage: {
+      provider: "v8",
+      reporter: ["text-summary", "lcov"],
+      include: ["src/**/*.ts", "ai-lib/src/**/*.ts"],
+      // schema and migrations are declarations; the sharp stub is an empty module
+      exclude: ["src/db.ts", "src/entities/**", "src/migration/**", "ai-lib/src/sharp-stub.ts"],
+    },
+  },
+});
