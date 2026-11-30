@@ -11,7 +11,15 @@ import { forgeSQL } from "./db";
 import { findCandidates } from "./candidates";
 import { imageIndex } from "./entities";
 import { fetchAttachments, fetchIssueSummary, MAX_ATTACHMENT_BYTES, pngAttachments } from "./jira";
-import { backfillChunks, backfillText, indexIssue } from "./indexer";
+import { indexIssue } from "./indexer";
+import {
+  getWindowMonths,
+  isWindowOption,
+  setWindowMonths,
+  WINDOW_MONTH_OPTIONS,
+  createdSince,
+  getWindowCutoff,
+} from "./settings";
 import { searchByImage, searchByText } from "./search";
 import { compareIndexed, cosine, IndexedText, StoredMatch } from "./textDiff";
 
@@ -93,8 +101,13 @@ async function fetchLinkedKeys(issueKey: string): Promise<Set<string>> {
 
 resolver.define("findSimilar", async (req: Request): Promise<SimilarResult> => {
   const issueKey = getIssueKey(req);
-  const images = pngAttachments(await fetchAttachments(issueKey, "user")).filter(
-    (a) => a.size <= MAX_ATTACHMENT_BYTES,
+  // screenshots older than the admin's time window are not indexed, so they are not "pending"
+  const since = await getWindowCutoff();
+  const images = createdSince(
+    pngAttachments(await fetchAttachments(issueKey, "user")).filter(
+      (a) => a.size <= MAX_ATTACHMENT_BYTES,
+    ),
+    since,
   );
   const own = await loadIndexed(images.map((a) => a.id));
   const pending = images.length - own.length;
@@ -108,7 +121,7 @@ resolver.define("findSimilar", async (req: Request): Promise<SimilarResult> => {
     }
   >();
   for (const image of own) {
-    for (const candidate of await findCandidates(image, issueKey)) {
+    for (const candidate of await findCandidates(image, issueKey, since)) {
       const whole = cosine(image.embedding, candidate.embedding);
       const match = compareIndexed(image, candidate, whole, false, candidate.chunkSimilarity);
       // "similar" alone is noisy (same app, same menu): require a strong match or the same error text
@@ -205,6 +218,38 @@ searchResolver.define("searchImage", async (req: Request<{ imageBase64: string }
 
 export const handlerSearch = searchResolver.getDefinitions();
 
+// Admin / configure page (jira:adminPage): its own function, it only touches the settings table.
+const adminResolver = new Resolver();
+
+async function requireJiraAdmin(): Promise<void> {
+  const response = await api
+    .asUser()
+    .requestJira(route`/rest/api/3/mypermissions?permissions=ADMINISTER`);
+  const body = response.ok
+    ? ((await response.json()) as { permissions?: { ADMINISTER?: { havePermission?: boolean } } })
+    : undefined;
+  if (!body?.permissions?.ADMINISTER?.havePermission) {
+    throw new Error("Only Jira administrators can change these settings");
+  }
+}
+
+adminResolver.define("getSettings", async () => ({
+  windowMonths: await getWindowMonths(),
+  windowOptions: [...WINDOW_MONTH_OPTIONS],
+}));
+
+adminResolver.define("saveSettings", async (req: Request<{ windowMonths: number }>) => {
+  await requireJiraAdmin();
+  const months = Number(req.payload.windowMonths);
+  if (!isWindowOption(months)) {
+    throw new Error(`Choose one of ${WINDOW_MONTH_OPTIONS.join(", ")} months`);
+  }
+  await setWindowMonths(months);
+  return { windowMonths: months };
+});
+
+export const handlerAdmin = adminResolver.getDefinitions();
+
 // --- background indexing (separate Forge function, so the models never share memory with the resolver)
 
 export const handlerIssueEvent = async (event: { issue?: { key?: string } }): Promise<void> => {
@@ -215,25 +260,7 @@ export const handlerIssueEvent = async (event: { issue?: { key?: string } }): Pr
 };
 
 // Async events API v2: the consumer is a plain function and the pushed data is `event.body`.
-export const handlerIndexQueue = async (event: {
-  body: { issueKey?: string; backfill?: boolean; backfillText?: boolean };
-}): Promise<void> => {
-  if (event.body.backfillText) {
-    const { done, remaining } = await backfillText();
-    console.log(`Stored the text of ${done} image(s), ${remaining} remaining`);
-    if (remaining > 0 && done > 0) {
-      await new Queue({ key: INDEX_QUEUE }).push({ body: { backfillText: true } });
-    }
-    return;
-  }
-  if (event.body.backfill) {
-    const { done, remaining } = await backfillChunks();
-    console.log(`Backfilled chunks of ${done} image(s), ${remaining} remaining`);
-    if (remaining > 0 && done > 0) {
-      await new Queue({ key: INDEX_QUEUE }).push({ body: { backfill: true } });
-    }
-    return;
-  }
+export const handlerIndexQueue = async (event: { body: { issueKey?: string } }): Promise<void> => {
   const { issueKey } = event.body;
   if (issueKey) {
     console.log(`Indexed ${await indexIssue(issueKey)} new image(s) of ${issueKey}`);
@@ -264,7 +291,7 @@ async function debugSimilar(issueKey: string) {
     .where(eq(imageIndex.issueKey, issueKey));
   const out = [];
   for (const image of own) {
-    const candidates = await findCandidates(image, issueKey);
+    const candidates = await findCandidates(image, issueKey, await getWindowCutoff());
     out.push({
       image: image.filename,
       words: image.tokens.split(" ").length,
@@ -313,14 +340,6 @@ export const handlerDebugIndex = async (event: { queryParameters?: Record<string
     } catch (e) {
       return json(500, { error: e instanceof Error ? e.message : String(e) });
     }
-  }
-  if (event.queryParameters?.backfilltext?.[0] === "1") {
-    await new Queue({ key: INDEX_QUEUE }).push({ body: { backfillText: true } });
-    return json(200, { queued: "full text backfill" });
-  }
-  if (event.queryParameters?.backfill?.[0] === "1") {
-    await new Queue({ key: INDEX_QUEUE }).push({ body: { backfill: true } });
-    return json(200, { queued: "chunk backfill" });
   }
   const key = event.queryParameters?.issue?.[0];
   if (!key || !/^[A-Z][A-Z0-9_]*-\d+$/.test(key)) {

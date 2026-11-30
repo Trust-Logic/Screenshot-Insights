@@ -1,8 +1,8 @@
 // SPDX-FileCopyrightText: 2025-2026 Vasyl Zakharchenko
 // SPDX-License-Identifier: MIT
 
-import { eq, inArray, sql } from "drizzle-orm";
-import { formatLimitOffset } from "forge-sql-orm";
+import { createdSince, getWindowCutoff } from "./settings";
+import { inArray } from "drizzle-orm";
 import { getAi } from "./ai";
 import { forgeSQL } from "./db";
 import { imageChunk, imageIndex } from "./entities";
@@ -20,13 +20,16 @@ async function chunkRows(
   issueKey: string,
   tokens: string,
   wholeEmbedding: number[],
+  createdAt: Date,
 ): Promise<ChunkRow[]> {
   const ai = await getAi();
   const texts = chunkTexts(tokens);
-  const rows: ChunkRow[] = [{ attachmentId, issueKey, part: 0, embedding: wholeEmbedding }];
+  const rows: ChunkRow[] = [
+    { attachmentId, issueKey, part: 0, embedding: wholeEmbedding, createdAt },
+  ];
   for (const [part, text] of texts.entries()) {
     if (part === 0) continue;
-    rows.push({ attachmentId, issueKey, part, embedding: await ai.getVector(text) });
+    rows.push({ attachmentId, issueKey, part, embedding: await ai.getVector(text), createdAt });
   }
   return rows;
 }
@@ -45,8 +48,11 @@ async function saveChunks(rows: ChunkRow[]): Promise<void> {
  * Idempotent, so it is safe to run on every issue event. Returns the number of new images.
  */
 export async function indexIssue(issueKey: string): Promise<number> {
-  const images = pngAttachments(await fetchAttachments(issueKey, "app")).filter(
-    (a) => a.size <= MAX_ATTACHMENT_BYTES,
+  const images = createdSince(
+    pngAttachments(await fetchAttachments(issueKey, "app")).filter(
+      (a) => a.size <= MAX_ATTACHMENT_BYTES,
+    ),
+    await getWindowCutoff(),
   );
   if (images.length === 0) {
     return 0;
@@ -71,6 +77,7 @@ export async function indexIssue(issueKey: string): Promise<number> {
   const texts = await ai.recognizeTexts(buffers);
   let inserted = 0;
   for (const [i, attachment] of fresh.entries()) {
+    const createdAt = new Date(attachment.created);
     const tokens = tokenize(texts[i]).join(" ");
     const embedding = await ai.getVector(embeddingInput(texts[i]));
     try {
@@ -83,6 +90,7 @@ export async function indexIssue(issueKey: string): Promise<number> {
           errorTokens: extractErrorTokens(texts[i]).join(" "),
           fullText: cleanText(texts[i]),
           embedding,
+          createdAt,
         },
       ]);
       inserted++;
@@ -91,86 +99,7 @@ export async function indexIssue(issueKey: string): Promise<number> {
       console.warn(`Could not index attachment ${attachment.id}:`, e);
       continue;
     }
-    await saveChunks(await chunkRows(attachment.id, issueKey, tokens, embedding));
+    await saveChunks(await chunkRows(attachment.id, issueKey, tokens, embedding, createdAt));
   }
   return inserted;
-}
-
-const NO_CHUNKS = sql`${imageIndex.attachmentId} not in (select attachment_id from image_chunk)`;
-
-/**
- * Adds the chunk vectors to images indexed before chunks existed. Works from the stored words, so
- * no OCR is needed. Returns how many images were processed and how many are still missing chunks.
- */
-export async function backfillChunks(
-  budgetMs = 200_000,
-): Promise<{ done: number; remaining: number }> {
-  const started = Date.now();
-  let done = 0;
-  while (Date.now() - started < budgetMs) {
-    const rows = await forgeSQL
-      .select({
-        attachmentId: imageIndex.attachmentId,
-        issueKey: imageIndex.issueKey,
-        tokens: imageIndex.tokens,
-        embedding: imageIndex.embedding,
-      })
-      .from(imageIndex)
-      .where(NO_CHUNKS)
-      .limit(formatLimitOffset(10));
-    if (rows.length === 0) break;
-    for (const row of rows) {
-      await saveChunks(await chunkRows(row.attachmentId, row.issueKey, row.tokens, row.embedding));
-      done++;
-    }
-  }
-  const [{ remaining }] = await forgeSQL
-    .select({ remaining: sql<number>`count(*)` })
-    .from(imageIndex)
-    .where(NO_CHUNKS);
-  return { done, remaining: Number(remaining) };
-}
-
-const NO_TEXT = sql`${imageIndex.fullText} is null`;
-
-/**
- * Stores the full OCR text of images indexed before it was kept. Needs OCR again (the attachment
- * is downloaded), so it works in small batches within the time budget.
- */
-export async function backfillText(
-  budgetMs = 200_000,
-): Promise<{ done: number; remaining: number }> {
-  const started = Date.now();
-  let done = 0;
-  const ai = await getAi();
-  while (Date.now() - started < budgetMs) {
-    const rows = await forgeSQL
-      .select({ attachmentId: imageIndex.attachmentId })
-      .from(imageIndex)
-      .where(NO_TEXT)
-      .limit(formatLimitOffset(3));
-    if (rows.length === 0) break;
-    for (const row of rows) {
-      let text = "";
-      try {
-        const [recognized] = await ai.recognizeTexts([
-          await downloadAttachment(row.attachmentId, "app"),
-        ]);
-        text = cleanText(recognized);
-      } catch (e) {
-        // deleted or unreadable attachment: store an empty text so it is not retried forever
-        console.warn(`Could not read ${row.attachmentId} again:`, e);
-      }
-      await forgeSQL
-        .update(imageIndex)
-        .set({ fullText: text })
-        .where(eq(imageIndex.attachmentId, row.attachmentId));
-      done++;
-    }
-  }
-  const [{ remaining }] = await forgeSQL
-    .select({ remaining: sql<number>`count(*)` })
-    .from(imageIndex)
-    .where(NO_TEXT);
-  return { done, remaining: Number(remaining) };
 }

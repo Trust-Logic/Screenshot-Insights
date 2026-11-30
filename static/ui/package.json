@@ -13,6 +13,7 @@
     "@atlaskit/heading": "^8.0.0",
     "@atlaskit/lozenge": "^17.0.9",
     "@atlaskit/primitives": "^22.8.0",
+    "@atlaskit/radio": "^10.2.7",
     "@atlaskit/section-message": "^10.3.0",
     "@atlaskit/spinner": "^20.4.4",
     "@atlaskit/textfield": "^11.0.0",

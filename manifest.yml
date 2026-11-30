@@ -13,6 +13,18 @@ modules:
         function: searchResolver
       title: Screenshot Insights Search
       icon: https://developer.atlassian.com/platform/forge/images/icons/issue-panel-icon.svg
+  jira:adminPage:
+    - key: screenshot-insights-admin-conf
+      resource: main
+      resolver:
+        function: adminResolver
+      title: Screenshot Insights
+      useAsConfig: true
+    - key: screenshot-insights-admin
+      resource: main
+      resolver:
+        function: adminResolver
+      title: Screenshot Insights
   trigger:
     - key: index-images-on-issue-event
       function: onIssueEvent
@@ -38,6 +50,9 @@ modules:
     # global page: embeddings + OCR of the query
     - key: searchResolver
       handler: index.handlerSearch
+    # admin / configure page: reads and saves the settings
+    - key: adminResolver
+      handler: index.handlerAdmin
     # light: only puts the issue on the indexing queue
     - key: onIssueEvent
       handler: index.handlerIssueEvent
@@ -67,6 +82,7 @@ permissions:
     - read:jira-work
     - write:jira-work
     - read:attachment:jira
+    - storage:app
   content:
     styles:
       - "unsafe-inline"

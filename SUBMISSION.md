@@ -26,7 +26,7 @@ Everything runs on Forge (Node.js, arm64) and integrates with Jira.
 
 ## Challenges we ran into
 
-- **Forge memory limits.** OCR and the AI models are memory-hungry, so the app is one bundle split into five Forge functions. The panel resolver never loads the models, and the heavy indexing runs in its own queue consumer.
+- **Forge memory limits.** OCR and the AI models are memory-hungry, so the app is one bundle split into six Forge functions. The panel resolver never loads the models, and the heavy indexing runs in its own queue consumer.
 - **Native runtime and models.** The ONNX runtime, the Tesseract worker and the model files cannot go through the Forge bundler. They are built separately as a sidecar, shipped through `extraFiles`, and loaded lazily.
 - **Matching crops.** A small crop sits far from a whole page in embedding space. I embed the page and its four quarters, search a wide candidate set, and re-score by words.
 - **Noise.** "Similar" alone is noisy (same app, same menu), so a match must be strong or share the same error text before it is shown.
@@ -58,13 +58,14 @@ Screenshot Insights is built entirely on **Atlassian Forge** and integrates deep
 | --------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
 | Custom UI (`resources`, React + Atlassian Design System)        | One UI bundle for the issue panel and the global search page                                                   |
 | `jira:issuePanel`                                               | "Screenshot Insights" panel on every issue: similar screenshots, changed words, one-click link                 |
+| `jira:adminPage` (also the _Configure_ page)                    | Admins choose how many months back screenshots are looked at (3, 6 or 9)                                       |
 | `jira:globalPage`                                               | "Screenshot Insights Search": search by words or by pasting/dropping a screenshot                              |
 | `trigger` (`avi:jira:created:issue`, `avi:jira:updated:issue`)  | Detects new or changed issues and enqueues them for indexing                                                   |
 | `trigger` (`avi:forge:installed:app`, `avi:forge:upgraded:app`) | Runs the SQL schema migration on install and upgrade                                                           |
 | Forge Events / Queues (`@forge/events`, `consumer`)             | Background indexing with a 300 s timeout: OCR and embeddings run outside the request path                      |
 | Forge SQL (`sql`, TiDB `VECTOR`)                                | Stores OCR text and 384-dimension embeddings and runs `VEC_COSINE_DISTANCE` similarity search                  |
 | Forge Resolvers and Bridge (`@forge/resolver`, `@forge/bridge`) | Connect the UI to the backend functions (`findSimilar`, `scanIssue`, `linkIssue`, `searchText`, `searchImage`) |
-| Forge `function` modules                                        | Five functions in one bundle, split so the AI models and the panel resolver never share memory                 |
+| Forge `function` modules                                        | Six functions in one bundle, split so the AI models and the panel resolver never share memory                  |
 | `extraFiles` packaging                                          | Ships the ONNX runtime, Tesseract worker and models with the app, with no network access at runtime            |
 | Forge Custom UI theming (`view.theme`)                          | Light and dark mode through Atlassian design tokens                                                            |
 

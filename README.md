@@ -40,13 +40,14 @@ Everything runs inside Forge: OCR (`tesseract.js`), sentence embeddings (`all-Mi
 
 The memory limits of Forge functions drive the layout. One bundle, several functions (`manifest.yml`):
 
-| Function             | Handler                   | Purpose                                                                      |
-| -------------------- | ------------------------- | ---------------------------------------------------------------------------- |
-| `resolver`           | `index.handler`           | Issue panel: similar-image lookup, linking. **Never loads the AI models.**   |
-| `searchResolver`     | `index.handlerSearch`     | Global page: embeddings + OCR of the query.                                  |
-| `onIssueEvent`       | `index.handlerIssueEvent` | Light trigger, only enqueues the issue.                                      |
-| `indexConsumer`      | `index.handlerIndexQueue` | OCR + embeddings, writes the index (300 s timeout). Also runs the backfills. |
-| `runSchemaMigration` | `index.handlerMigration`  | Applies migrations on app install/upgrade.                                   |
+| Function             | Handler                   | Purpose                                                                    |
+| -------------------- | ------------------------- | -------------------------------------------------------------------------- |
+| `resolver`           | `index.handler`           | Issue panel: similar-image lookup, linking. **Never loads the AI models.** |
+| `searchResolver`     | `index.handlerSearch`     | Global page: embeddings + OCR of the query.                                |
+| `adminResolver`      | `index.handlerAdmin`      | Admin / configure page: reads and saves the settings.                      |
+| `onIssueEvent`       | `index.handlerIssueEvent` | Light trigger, only enqueues the issue.                                    |
+| `indexConsumer`      | `index.handlerIndexQueue` | OCR + embeddings, writes the index (300 s timeout).                        |
+| `runSchemaMigration` | `index.handlerMigration`  | Applies migrations on app install/upgrade.                                 |
 
 Other details:
 
@@ -58,24 +59,26 @@ Other details:
 
 Defined with Drizzle in `src/entities/schema.ts`, migrations in `src/migration/`.
 
-| Table         | Columns                                                                                                                                   |
-| ------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
-| `image_index` | `id`, `attachment_id` (unique), `issue_key`, `filename`, `tokens`, `error_tokens`, `full_text` (nullable), `embedding VECTOR(384)`        |
-| `image_chunk` | `id`, `attachment_id`, `issue_key`, `part` (0 = whole text, 1–4 = quarters), `embedding VECTOR(384)`; unique on (`attachment_id`, `part`) |
+| Table         | Columns                                                                                                                                                                         |
+| ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `image_index` | `id` (random UUID), `attachment_id` (unique), `issue_key`, `filename`, `tokens`, `error_tokens`, `full_text` (nullable), `embedding VECTOR(384)`, `created_at` (indexed)        |
+| `image_chunk` | `id` (random UUID), `attachment_id`, `issue_key`, `part` (0 = whole text, 1–4 = quarters), `embedding VECTOR(384)`, `created_at` (indexed); unique on (`attachment_id`, `part`) |
 
-Migrations: `v1` creates `image_index`, `v2` adds `image_chunk`, `v3` adds `full_text`. Rows indexed before a column/table existed are filled by the backfill jobs (`backfillChunks`, `backfillText`), which re-queue themselves until nothing is left.
+There is a single migration, `v1`, that creates both tables with their indexes. The primary keys are random UUIDs (`VARBINARY(16)`), not `AUTO_INCREMENT`, so there are no write hotspots in TiDB; `created_at` is the date of the attachment in Jira.
 
 ## Resolvers
 
-| Function         | Resolver      | Description                                           |
-| ---------------- | ------------- | ----------------------------------------------------- |
-| `resolver`       | `findSimilar` | Similar images of the current issue's PNG attachments |
-| `resolver`       | `scanIssue`   | Queue the current issue for (re)indexing              |
-| `resolver`       | `linkIssue`   | Create a `Relates` link to another issue              |
-| `searchResolver` | `searchText`  | `{ query }` (max 200 chars)                           |
-| `searchResolver` | `searchImage` | `{ imageBase64 }` (max 6 MB)                          |
+| Function         | Resolver       | Description                                              |
+| ---------------- | -------------- | -------------------------------------------------------- |
+| `resolver`       | `findSimilar`  | Similar images of the current issue's PNG attachments    |
+| `resolver`       | `scanIssue`    | Queue the current issue for (re)indexing                 |
+| `resolver`       | `linkIssue`    | Create a `Relates` link to another issue                 |
+| `searchResolver` | `searchText`   | `{ query }` (max 200 chars)                              |
+| `searchResolver` | `searchImage`  | `{ imageBase64 }` (max 6 MB)                             |
+| `adminResolver`  | `getSettings`  | `{ windowMonths, windowOptions }`                        |
+| `adminResolver`  | `saveSettings` | `{ windowMonths }` (3, 6 or 9); Jira administrators only |
 
-`handlerDebugIndex` in `src/index.ts` is a development helper (list the index, reset/re-index an issue, dump candidate metrics, run backfills). It is **not** wired in `manifest.yml` (it has no authentication), so add a web trigger only temporarily if you need it.
+`handlerDebugIndex` in `src/index.ts` is a development helper (list the index, reset/re-index an issue, dump candidate metrics). It is **not** wired in `manifest.yml` (it has no authentication), so add a web trigger only temporarily if you need it.
 
 ## Project structure
 
@@ -83,11 +86,13 @@ Migrations: `v1` creates `image_index`, `v2` adds `image_chunk`, `v3` adds `full
 manifest.yml            Forge modules, functions, SQL, extraFiles
 src/
   index.ts              resolvers, queue consumer, trigger, debug helper
-  indexer.ts            OCR + embeddings -> image_index / image_chunk, backfills
-  candidates.ts         vector search for similar images
+  indexer.ts            OCR + embeddings -> image_index / image_chunk
+  candidates.ts         candidates for similar images (vector search + re-scoring input)
+  vectorSearch.ts       nearest vectors: created_at filter first (CTE), then VEC_COSINE_DISTANCE
   search.ts             text / image search (LIKE + vectors, RRF)
   textDiff.ts           tokenizing, word/phrase overlap, verdict heuristics
   ai.ts                 lazy loader of the AI sidecar
+  settings.ts           admin settings (look-back window) in Forge KVS
   jira.ts               attachments / issue summary helpers
   entities/, migration/ Drizzle schema and SQL migrations
 ai-lib/                 sidecar bundle: transformers.js (ONNX) + tesseract.js
@@ -140,6 +145,21 @@ Other scripts: `npm run format` / `format:check` (oxfmt), `npm run lint` / `lint
 ## Tuning
 
 The similarity logic is heuristic, not a calibrated classifier. Thresholds live in `src/textDiff.ts` (`judge`, `SAME_ERROR_OVERLAP`, `CROP_*`), `src/index.ts` (`MIN_SIMILAR`, `CANDIDATES_PER_IMAGE`, `MAX_MATCHES`) and `src/search.ts` (`MIN_SEMANTIC`, `MIN_IMAGE_SIMILARITY`). Diff defaults: `threshold = 30`, `tolerance = 2` px (max 10).
+
+## Admin page
+
+**Jira settings → Apps → Screenshot Insights** (`jira:adminPage`, also the app's _Configure_ page) sets how far back screenshots are looked at: **3 months (default)**, 6 or 9 months. Only attachments created within that period are indexed, and every search (similar screenshots, text and image search) looks only at rows whose `created_at` is inside it: the rows are filtered first (a CTE over `created_at`, which is indexed), and only then ranked with `VEC_COSINE_DISTANCE`. The text `LIKE` search uses the same filter. The setting is stored in Forge KVS (`@forge/kvs`, scope `storage:app`) and only Jira administrators can save it. Rows that fall out of the window are not deleted yet (a cleanup of older rows is planned), they are only ignored.
+
+## Permissions (scopes)
+
+Declared in `manifest.yml` under `permissions.scopes`. The app asks for nothing else, and no data leaves Atlassian (no `external` egress).
+
+| Scope                  | Why it is needed                                                                                                                                                                                                                                                                                                                         |
+| ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `read:jira-work`       | Reads the issue data through the Jira REST API: the list of attachments (`fields=attachment`) to index and show, the summary and status of a matched issue (loaded as the viewing user, so issues they cannot see are dropped), the existing issue links, and the `mypermissions` check that only Jira administrators can save settings. |
+| `write:jira-work`      | Creates the `Relates` issue link when the user clicks **Link as related** (`POST /rest/api/3/issueLink`). It is the only write the app does in Jira.                                                                                                                                                                                     |
+| `read:attachment:jira` | Downloads the PNG content of attachments (`/attachment/content/{id}`): as the app for background OCR indexing, and as the user for anything shown in the panel, so Jira enforces permissions.                                                                                                                                            |
+| `storage:app`          | Forge key-value storage (`@forge/kvs`) for the admin setting (look-back window). The OCR text and vectors are stored in Forge SQL, which needs no scope.                                                                                                                                                                                 |
 
 ## Limitations
 

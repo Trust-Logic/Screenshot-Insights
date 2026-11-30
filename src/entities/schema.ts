@@ -1,7 +1,10 @@
 // SPDX-FileCopyrightText: 2025-2026 Vasyl Zakharchenko
 // SPDX-License-Identifier: MIT
 
+import { randomUUID } from "node:crypto";
+import { sql } from "drizzle-orm";
 import {
+  index,
   int,
   longtext,
   mysqlTable,
@@ -10,13 +13,16 @@ import {
   uniqueIndex,
   varchar,
 } from "drizzle-orm/mysql-core";
-import { vectorTiDBType } from "forge-sql-orm";
+import { forgeDateTimeString, uuidBinary, vectorTiDBType } from "forge-sql-orm";
 
 /** One row per indexed PNG attachment: OCR words plus a MiniLM embedding of them. */
 export const imageIndex = mysqlTable(
   "image_index",
   {
-    id: int().autoincrement().notNull(),
+    /** Random UUID (no AUTO_INCREMENT: sequential keys make write hotspots in TiDB). */
+    id: uuidBinary("id")
+      .notNull()
+      .$defaultFn(() => randomUUID()),
     attachmentId: varchar("attachment_id", { length: 64 }).notNull(),
     issueKey: varchar("issue_key", { length: 64 }).notNull(),
     filename: varchar({ length: 255 }).notNull(),
@@ -27,10 +33,16 @@ export const imageIndex = mysqlTable(
     /** Full OCR text as read (whitespace collapsed); null for rows indexed before it was stored. */
     fullText: longtext("full_text"),
     embedding: vectorTiDBType("embedding", { dimension: 384 }).notNull(),
+    /** When the attachment was created in Jira (rows from before v4: when they were migrated). */
+    createdAt: forgeDateTimeString("created_at")
+      .notNull()
+      .default(sql`CURRENT_TIMESTAMP`),
   },
   (table) => [
     primaryKey({ columns: [table.id], name: "id" }),
     uniqueIndex("uq_image_index_attachment").on(table.attachmentId),
+    index("idx_image_index_issue").on(table.issueKey),
+    index("idx_image_index_created").on(table.createdAt),
   ],
 );
 
@@ -41,14 +53,23 @@ export const imageIndex = mysqlTable(
 export const imageChunk = mysqlTable(
   "image_chunk",
   {
-    id: int().autoincrement().notNull(),
+    /** Random UUID (no AUTO_INCREMENT: sequential keys make write hotspots in TiDB). */
+    id: uuidBinary("id")
+      .notNull()
+      .$defaultFn(() => randomUUID()),
     attachmentId: varchar("attachment_id", { length: 64 }).notNull(),
     issueKey: varchar("issue_key", { length: 64 }).notNull(),
     part: int().notNull(),
     embedding: vectorTiDBType("embedding", { dimension: 384 }).notNull(),
+    /** Same as `image_index.created_at` of the image the chunk belongs to. */
+    createdAt: forgeDateTimeString("created_at")
+      .notNull()
+      .default(sql`CURRENT_TIMESTAMP`),
   },
   (table) => [
     primaryKey({ columns: [table.id], name: "id" }),
     uniqueIndex("uq_image_chunk_part").on(table.attachmentId, table.part),
+    index("idx_image_chunk_issue").on(table.issueKey),
+    index("idx_image_chunk_created").on(table.createdAt),
   ],
 );
