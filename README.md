@@ -174,6 +174,8 @@ The similarity logic is heuristic, not a calibrated classifier. Thresholds live 
 
 ### Indexing progress (admin page)
 
+The **Index now** button starts the same scan as the hourly trigger (`startIndexing`, administrators only), so nobody has to wait for the next hour; the progress below then updates live.
+
 The admin page shows the progress of the catch-up job: **indexed** (screenshots of the window in `image_index`), **waiting** and **failed** (`index_task`), as a progress bar and a status (Scanning / Indexing / Up to date).
 
 - The page loads a **snapshot from the tables** at once (`getProgress`), so it is right even when no event arrives.

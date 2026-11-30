@@ -5,6 +5,7 @@ import React, { useEffect, useState } from "react";
 import { realtime } from "@forge/bridge";
 import Heading from "@atlaskit/heading";
 import Lozenge from "@atlaskit/lozenge";
+import Button from "@atlaskit/button/new";
 import ProgressBar from "@atlaskit/progress-bar";
 import { Inline, Stack } from "@atlaskit/primitives/compiled";
 import { call } from "./api";
@@ -47,6 +48,9 @@ export const IndexProgress = () => {
   const [progress, setProgress] = useState<Progress>();
   const [live, setLive] = useState(false);
   const [error, setError] = useState<string>();
+  const [starting, setStarting] = useState(false);
+  const [started, setStarted] = useState(false);
+  const [startError, setStartError] = useState<string>();
 
   // first snapshot, straight from index_task / image_index
   useEffect(() => {
@@ -115,6 +119,21 @@ export const IndexProgress = () => {
     return () => clearInterval(timer);
   }, [live]);
 
+  // does not wait for the hourly scan: starts the same scan now, the progress then arrives live
+  const startNow = async () => {
+    setStarting(true);
+    setStarted(false);
+    setStartError(undefined);
+    try {
+      await call("startIndexing");
+      setStarted(true);
+    } catch (e) {
+      setStartError(message(e));
+    } finally {
+      setStarting(false);
+    }
+  };
+
   if (error) {
     return (
       <Note tone="error" title="Could not load the indexing progress">
@@ -136,6 +155,24 @@ export const IndexProgress = () => {
           {live ? "Live" : "Updating every 30 s"}
         </Lozenge>
       </Inline>
+      <Inline space="space.100" alignBlock="center">
+        <Button isLoading={starting} onClick={startNow}>
+          Index now
+        </Button>
+        <Muted>
+          The scan runs every hour on its own. Start it now to look for new screenshots at once.
+        </Muted>
+      </Inline>
+      {started && (
+        <Note tone="success" title="Indexing started">
+          The scan was queued. The progress below updates as it runs.
+        </Note>
+      )}
+      {startError && (
+        <Note tone="error" title="Could not start the indexing">
+          {startError}
+        </Note>
+      )}
       <ProgressBar value={done} ariaLabel="Indexing progress" />
       <Muted>
         {progress.indexed} indexed · {progress.pending} waiting · {progress.failed} failed

@@ -158,6 +158,18 @@ describe("admin page resolver", () => {
     expect(await invoke(handlerAdmin, "getProgress")).toEqual({ indexed: 1 });
   });
 
+  it("starts the indexing scan for an administrator, without waiting for the hourly trigger", async () => {
+    asAdmin(true);
+    expect(await invoke(handlerAdmin, "startIndexing")).toEqual({ started: true });
+    expect(mocks.startDiscovery).toHaveBeenCalledOnce();
+  });
+
+  it("does not start the indexing for a user who is not an administrator", async () => {
+    asAdmin(false);
+    await expect(invoke(handlerAdmin, "startIndexing")).rejects.toThrow("Only Jira administrators");
+    expect(mocks.startDiscovery).not.toHaveBeenCalled();
+  });
+
   it("gives the realtime token only to administrators", async () => {
     mocks.signSubscribeToken.mockResolvedValue({ channel: "c", token: "t", expiresAt: 1 });
     asAdmin(false);

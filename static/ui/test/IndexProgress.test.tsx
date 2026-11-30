@@ -1,5 +1,6 @@
 import React from "react";
 import { act, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const bridge = vi.hoisted(() => ({
@@ -36,6 +37,7 @@ beforeEach(() => {
   bridge.invoke.mockReset().mockImplementation(async (name: string) => {
     if (name === "getProgress") return snapshot;
     if (name === "getRealtimeToken") return tokenResult();
+    if (name === "startIndexing") return { started: true };
     throw new Error(`unexpected ${name}`);
   });
   bridge.realtime.subscribeGlobal.mockReset().mockImplementation(async (_channel, cb: Listener) => {
@@ -87,6 +89,70 @@ describe("IndexProgress: the first snapshot", () => {
     render(<IndexProgress />);
     expect(await screen.findByText("Could not load the indexing progress")).toBeInTheDocument();
     expect(screen.getByText(/Only Jira administrators/)).toBeInTheDocument();
+  });
+});
+
+describe("IndexProgress: Index now", () => {
+  it("starts the scan at once and says so", async () => {
+    const user = userEvent.setup();
+    render(<IndexProgress />);
+    await user.click(await screen.findByRole("button", { name: "Index now" }));
+    expect(bridge.invoke).toHaveBeenCalledWith("startIndexing", undefined);
+    expect(await screen.findByText("Indexing started")).toBeInTheDocument();
+    expect(screen.queryByText("Could not start the indexing")).not.toBeInTheDocument();
+  });
+
+  it("shows why the scan could not be started", async () => {
+    const user = userEvent.setup();
+    bridge.invoke.mockImplementation(async (name: string) => {
+      if (name === "startIndexing")
+        throw new Error("Only Jira administrators can change these settings");
+      if (name === "getProgress") return snapshot;
+      return tokenResult();
+    });
+    render(<IndexProgress />);
+    await user.click(await screen.findByRole("button", { name: "Index now" }));
+    expect(await screen.findByText("Could not start the indexing")).toBeInTheDocument();
+    expect(screen.getByText(/Only Jira administrators/)).toBeInTheDocument();
+    expect(screen.queryByText("Indexing started")).not.toBeInTheDocument();
+  });
+
+  it("clears the earlier message when it is started again", async () => {
+    const user = userEvent.setup();
+    let fail = true;
+    bridge.invoke.mockImplementation(async (name: string) => {
+      if (name === "startIndexing" && fail) throw new Error("queue busy");
+      if (name === "getProgress") return snapshot;
+      return tokenResult();
+    });
+    render(<IndexProgress />);
+    await user.click(await screen.findByRole("button", { name: "Index now" }));
+    await screen.findByText("queue busy");
+    fail = false;
+    await user.click(screen.getByRole("button", { name: "Index now" }));
+    expect(await screen.findByText("Indexing started")).toBeInTheDocument();
+    expect(screen.queryByText("queue busy")).not.toBeInTheDocument();
+  });
+
+  it("keeps the progress live after the scan was started", async () => {
+    const user = userEvent.setup();
+    render(<IndexProgress />);
+    await live();
+    await user.click(screen.getByRole("button", { name: "Index now" }));
+    await screen.findByText("Indexing started");
+    act(() => listener(progress({ indexed: 41, pending: 7, failed: 2, status: "scanning" })));
+    expect(await screen.findByText("Scanning issues")).toBeInTheDocument();
+    expect(screen.getByText(/41 indexed · 7 waiting/)).toBeInTheDocument();
+  });
+
+  it("is not offered when the progress could not be loaded", async () => {
+    bridge.invoke.mockImplementation(async (name: string) => {
+      if (name === "getProgress") throw new Error("denied");
+      return tokenResult();
+    });
+    render(<IndexProgress />);
+    await screen.findByText("Could not load the indexing progress");
+    expect(screen.queryByRole("button", { name: "Index now" })).not.toBeInTheDocument();
   });
 });
 

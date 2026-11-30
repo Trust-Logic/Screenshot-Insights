@@ -36,6 +36,19 @@ modules:
       events:
         - avi:forge:installed:app
         - avi:forge:upgraded:app
+  # Applies the schema migrations by hand (they also run on install and upgrade). The response is
+  # static (the function cannot return data), which keeps the app Runs on Atlassian eligible: the
+  # migration result is only in the function logs.
+  webtrigger:
+    - key: apply-schema-migration
+      function: runSchemaMigration
+      response:
+        type: static
+        outputs:
+          - key: accepted
+            statusCode: 200
+            contentType: application/json
+            body: '{"status": "The schema migration was started"}'
   scheduledTrigger:
     - key: hourly-index-scan
       function: onSchedule

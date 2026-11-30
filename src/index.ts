@@ -252,6 +252,13 @@ adminResolver.define("getRealtimeToken", async () => {
   return signSubscribeToken();
 });
 
+// "Index now": the same scan the hourly trigger starts, so an administrator does not have to wait.
+adminResolver.define("startIndexing", async () => {
+  await requireJiraAdmin();
+  await startDiscovery();
+  return { started: true };
+});
+
 adminResolver.define("saveSettings", async (req: Request<{ windowMonths: number }>) => {
   await requireJiraAdmin();
   const months = Number(req.payload.windowMonths);
