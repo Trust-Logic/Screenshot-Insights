@@ -47,3 +47,21 @@ jobs:
 
       - name: Deploy
         run: forge deploy --non-interactive -e ${{ inputs.environment }}
+
+      # Not for production: it is installed by hand there.
+      - name: Install or upgrade on the Jira site
+        if: inputs.environment != 'production'
+        env:
+          FORGE_HOST: ${{ secrets.FORGE_HOST }}
+          FORGE_ENV: ${{ inputs.environment }}
+        run: |
+          set -euo pipefail
+          list="$(forge install list -e "$FORGE_ENV" --non-interactive)"
+          echo "$list"
+          if grep -qiF "$FORGE_HOST" <<<"$list"; then
+            echo "Already installed on the site: upgrading"
+            forge install --upgrade --non-interactive -e "$FORGE_ENV" -s "$FORGE_HOST" -p Jira
+          else
+            echo "Not installed on the site: installing"
+            forge install --non-interactive -e "$FORGE_ENV" -s "$FORGE_HOST" -p Jira
+          fi
