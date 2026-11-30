@@ -12,15 +12,10 @@ digraph F1 {
     sql [label=<<B>Forge SQL</B><BR/><FONT POINT-SIZE="13">stores + searches vectors</FONT>>, shape=cylinder, style="filled,invis", fillcolor="#EAE6FF", color="#6554C0"];
     c1 [label=<<B>KEY-123</B><BR/><FONT POINT-SIZE="13">similar screenshot</FONT>>, shape=note, style="filled,invis", fillcolor="#FFFFFF", color="#6554C0"];
     c2 [label=<<B>KEY-456</B><BR/><FONT POINT-SIZE="13">similar screenshot</FONT>>, shape=note, style="filled,invis", fillcolor="#FFFFFF", color="#6554C0"];
-    cv [label=<<B>OpenCV</B><BR/><FONT POINT-SIZE="13">WASM pixel diff</FONT>>, shape=box, style="rounded,filled,invis", fillcolor="#FFEBE6", color="#DE350B"];
-    diff [label=<<B>Diff</B><BR/><FONT POINT-SIZE="13" COLOR="#DE350B">changed areas in red</FONT>>, shape=box, style="rounded,filled,invis", fillcolor="#FFFFFF", color="#DE350B"];
   }
   shot -> ocr [label=<<B>Background indexing</B>>, color="#FF8B00", fontcolor="#FF8B00", style=invis];
   ocr -> llm [label=<<B>words</B>>, color="#FF8B00", fontcolor="#FF8B00", style=invis];
   llm -> sql [label=<<B>INSERT</B>>, color="#FF8B00", fontcolor="#FF8B00", style=invis];
   sql -> c2 [label="", color="#0052CC", fontcolor="#0052CC", style=invis];
   sql -> c1 [label=<<B>Vector Search</B>>, color="#0052CC", fontcolor="#0052CC", style=invis];
-  c1 -> cv [label="", color="#DE350B", fontcolor="#DE350B", style=invis];
-  c2 -> cv [label="", color="#DE350B", fontcolor="#DE350B", style=invis];
-  cv -> diff [label="", color="#DE350B", fontcolor="#DE350B", style=invis];
 }

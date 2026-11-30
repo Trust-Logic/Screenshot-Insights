@@ -5,7 +5,7 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import Button from "@atlaskit/button/new";
 import { token } from "@atlaskit/tokens";
 import Lozenge from "@atlaskit/lozenge";
-import { Box, Inline, Stack } from "@atlaskit/primitives/compiled";
+import { Inline, Stack } from "@atlaskit/primitives/compiled";
 import { Muted, Note, ResultBox } from "./ui";
 import { router } from "@forge/bridge";
 import { call } from "./api";
@@ -47,23 +47,6 @@ const MatchCard = ({
 }) => {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
-  const [diff, setDiff] = useState<string>();
-
-  const showDiff = async () => {
-    setBusy(true);
-    setError(undefined);
-    try {
-      const result = await call<{ highlightedPng: string }>("compare", {
-        attachmentA: match.matchAttachmentId,
-        attachmentB: match.attachmentId,
-      });
-      setDiff(result.highlightedPng);
-    } catch (e) {
-      setError(message(e));
-    } finally {
-      setBusy(false);
-    }
-  };
 
   const link = async () => {
     setBusy(true);
@@ -110,9 +93,6 @@ const MatchCard = ({
               Link as related
             </Button>
           )}
-          <Button isLoading={busy && !diff} onClick={showDiff}>
-            Show what changed
-          </Button>
           <Button
             appearance="subtle"
             onClick={() => router.navigate(`/browse/${match.issueKey}`)}
@@ -120,15 +100,6 @@ const MatchCard = ({
             Open {match.issueKey}
           </Button>
         </Inline>
-        {diff && (
-          <Box>
-            <img
-              alt="Difference to the similar image"
-              style={{ maxWidth: "100%", borderRadius: 3 }}
-              src={`data:image/png;base64,${diff}`}
-            />
-          </Box>
-        )}
       </Stack>
     </ResultBox>
   );

@@ -10,7 +10,7 @@ const MODEL_NAME = "all-MiniLM-L6-v2";
 export interface Ai {
   /**
    * Text (English) of each PNG/JPEG image. The OCR worker thread lives only for this call, so its
-   * memory is released before the next OpenCV call in the same container.
+   * memory is released before the next step in the same container.
    */
   recognizeTexts(images: Buffer[]): Promise<string[]>;
   /** Normalised MiniLM sentence embedding. */

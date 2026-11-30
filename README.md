@@ -1,14 +1,13 @@
-# Screenshot Insights — OpenCV + OCR + Vector Search for Jira
+# Screenshot Insights — OCR + Vector Search for Jira
 
 > Codegeist project.
 
-A Jira Forge app that works with **screenshots attached to issues**. It does three things:
+A Jira Forge app that works with **screenshots attached to issues**. It does two things:
 
-1. **Image diff** – compares two PNG attachments with OpenCV (WASM) and highlights what changed.
-2. **Similar screenshots** – finds attachments in *other* issues that show the same screen, a crop of it, or the same error text.
-3. **Screenshot search** – a global page that finds screenshots by typed words or by uploading a screenshot.
+1. **Similar screenshots** – finds attachments in *other* issues that show the same screen, a crop of it, or the same error text.
+2. **Screenshot search** – a global page that finds screenshots by typed words or by uploading a screenshot.
 
-Everything runs inside Forge: OpenCV (`@techstark/opencv-js`), OCR (`tesseract.js`), sentence embeddings (`all-MiniLM-L6-v2` via ONNX) and the storage/vector search (**Forge SQL + TiDB `VECTOR`** through `forge-sql-orm` and Drizzle).
+Everything runs inside Forge: OCR (`tesseract.js`), sentence embeddings (`all-MiniLM-L6-v2` via ONNX) and the storage/vector search (**Forge SQL + TiDB `VECTOR`** through `forge-sql-orm` and Drizzle).
 
 ## How it works
 
@@ -28,7 +27,7 @@ Everything runs inside Forge: OpenCV (`@techstark/opencv-js`), OCR (`tesseract.j
 
 - Every chunk vector of the issue's images is searched with `VEC_COSINE_DISTANCE` among the chunks of **other** issues (plus a whole-text nearest-neighbour safety net).
 - Candidates are re-scored with the words: Jaccard overlap, containment of a crop in a larger text, shared word pairs, and shared error tokens → verdict `same` / `similar` / `different`.
-- The best match per issue (max 3) is shown with removed/added words. You can open the pixel diff, link the issues (`Relates`) or jump to the issue. Issues the user cannot see are dropped (the issue is loaded as the user).
+- The best match per issue (max 3) is shown with removed/added words. You can link the issues (`Relates`) or jump to the issue. Issues the user cannot see are dropped (the issue is loaded as the user).
 
 ### Search (global page)
 
@@ -37,24 +36,14 @@ Everything runs inside Forge: OpenCV (`@techstark/opencv-js`), OCR (`tesseract.j
 - **Text** – SQL `LIKE` on the stored OCR text + semantic search over the vectors, fused with **Reciprocal Rank Fusion**.
 - **Image** – the uploaded screenshot (≤ 6 MB) is OCR'd and matched exactly like an indexed image (whole text + quarters).
 
-### Image diff
-
-`compare` → `diffPngs` (`src/opencv.ts`) – everything is done with OpenCV.js:
-
-- images are placed on a common canvas (never stretched), oversized ones are downscaled (`MAX_SIDE = 1280`);
-- alignment: phase-correlation translation, and ORB features + RANSAC **homography** for rotation/scale;
-- **shift-tolerant** per-channel diff (ignores shifts up to `tolerance` px) and a threshold on the blurred gray diff;
-- blocks that merely moved (content reflow) are detected and cleared;
-- result: image B with changed areas outlined, a binary mask, the list of regions and the difference percentage.
-
 ## Architecture notes
 
 The memory limits of Forge functions drive the layout. One bundle, several functions (`manifest.yml`):
 
 | Function | Handler | Purpose |
 | --- | --- | --- |
-| `resolver` | `index.handler` | Issue panel: OpenCV diff, similar-image lookup, linking. **Never loads the AI models.** |
-| `searchResolver` | `index.handlerSearch` | Global page: embeddings + OCR of the query. Never loads OpenCV. |
+| `resolver` | `index.handler` | Issue panel: similar-image lookup, linking. **Never loads the AI models.** |
+| `searchResolver` | `index.handlerSearch` | Global page: embeddings + OCR of the query. |
 | `onIssueEvent` | `index.handlerIssueEvent` | Light trigger, only enqueues the issue. |
 | `indexConsumer` | `index.handlerIndexQueue` | OCR + embeddings, writes the index (300 s timeout). Also runs the backfills. |
 | `runSchemaMigration` | `index.handlerMigration` | Applies migrations on app install/upgrade. |
@@ -62,7 +51,6 @@ The memory limits of Forge functions drive the layout. One bundle, several funct
 Other details:
 
 - **AI sidecar (`ai-lib/`)** – the native ONNX runtime, the Tesseract worker script and the models cannot go through the Forge bundler. They are built separately with Vite/esbuild and shipped via `app.package.extraFiles` (`models/**`, `ocr-data/**`, `ai-lib/dist/**`). `src/ai.ts` loads the sidecar lazily with a dynamic `import()`.
-- OpenCV.js (13 MB) is `require`d lazily in `getCv()`, so functions that never diff images don't pay for it on cold start.
 - The OCR worker lives only for one `recognizeTexts` call, so its memory is freed before the next step.
 - Runtime is `nodejs24.x` on `arm64`.
 
@@ -81,7 +69,6 @@ Migrations: `v1` creates `image_index`, `v2` adds `image_chunk`, `v3` adds `full
 
 | Function | Resolver | Description |
 | --- | --- | --- |
-| `resolver` | `compare` | `{ attachmentA, attachmentB, threshold?, tolerance?, align? }` → `DiffResult` |
 | `resolver` | `findSimilar` | Similar images of the current issue's PNG attachments |
 | `resolver` | `scanIssue` | Queue the current issue for (re)indexing |
 | `resolver` | `linkIssue` | Create a `Relates` link to another issue |
@@ -96,7 +83,6 @@ Migrations: `v1` creates `image_index`, `v2` adds `image_chunk`, `v3` adds `full
 manifest.yml            Forge modules, functions, SQL, extraFiles
 src/
   index.ts              resolvers, queue consumer, trigger, debug helper
-  opencv.ts             image diff (alignment, tolerant diff, regions)
   indexer.ts            OCR + embeddings -> image_index / image_chunk, backfills
   candidates.ts         vector search for similar images
   search.ts             text / image search (LIKE + vectors, RRF)

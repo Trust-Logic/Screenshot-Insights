@@ -2,7 +2,7 @@ digraph Architecture {
   graph [
     rankdir=TB, compound=true, splines=true, nodesep=0.6, ranksep=0.9,
     fontname="Helvetica Neue", fontsize=22, labelloc=t, pad=0.5, bgcolor="white",
-    label=<<B>Screenshot Insights</B> — Forge app architecture<BR/><FONT POINT-SIZE="13" COLOR="#6B778C">OpenCV diff · local OCR · local embeddings · vector search in Forge SQL</FONT>>
+    label=<<B>Screenshot Insights</B> — Forge app architecture<BR/><FONT POINT-SIZE="13" COLOR="#6B778C">local OCR · local embeddings · vector search in Forge SQL</FONT>>
   ];
   node [fontname="Helvetica Neue", fontsize=12, shape=box, style="rounded,filled", color="#C1C7D0", fillcolor="white", penwidth=1.2, margin="0.2,0.12"];
   edge [fontname="Helvetica Neue", fontsize=10, color="#6B778C", fontcolor="#42526E", penwidth=1.4, arrowsize=0.8];
@@ -22,7 +22,7 @@ digraph Architecture {
     label=<<B>Forge Custom UI</B> <FONT POINT-SIZE="11">(React + Atlaskit)</FONT>>; labeljust=l; fontsize=15; fontcolor="#403294";
     style="rounded,filled"; color="#998DD9"; fillcolor="#EAE6FF"; penwidth=1.6;
 
-    panel [label=<<B>Issue Panel</B><BR/><FONT POINT-SIZE="10">jira:issuePanel</FONT><BR/><FONT POINT-SIZE="10" COLOR="#6B778C">similar screenshots · pixel diff · link issues</FONT>>, fillcolor="#FFFFFF", color="#6554C0"];
+    panel [label=<<B>Issue Panel</B><BR/><FONT POINT-SIZE="10">jira:issuePanel</FONT><BR/><FONT POINT-SIZE="10" COLOR="#6B778C">similar screenshots · changed words · link issues</FONT>>, fillcolor="#FFFFFF", color="#6554C0"];
     page  [label=<<B>Global Page</B><BR/><FONT POINT-SIZE="10">jira:globalPage</FONT><BR/><FONT POINT-SIZE="10" COLOR="#6B778C">search by words or by screenshot</FONT>>, fillcolor="#FFFFFF", color="#6554C0"];
   }
 
@@ -31,18 +31,17 @@ digraph Architecture {
     label=<<B>Forge Backend</B> <FONT POINT-SIZE="11">(Node.js 24 · arm64 · one bundle, separate functions)</FONT>>; labeljust=l; fontsize=15; fontcolor="#006644";
     style="rounded,filled"; color="#57D9A3"; fillcolor="#E3FCEF"; penwidth=1.6;
 
-    resolver [label=<<B>resolver</B><BR/><FONT POINT-SIZE="10">compare · findSimilar · scanIssue · linkIssue</FONT>>, fillcolor="#FFFFFF", color="#00875A"];
+    resolver [label=<<B>resolver</B><BR/><FONT POINT-SIZE="10">findSimilar · scanIssue · linkIssue</FONT>>, fillcolor="#FFFFFF", color="#00875A"];
     search   [label=<<B>searchResolver</B><BR/><FONT POINT-SIZE="10">searchText · searchImage</FONT>>, fillcolor="#FFFFFF", color="#00875A"];
     trigger  [label=<<B>onIssueEvent</B><BR/><FONT POINT-SIZE="10">light trigger</FONT>>, fillcolor="#FFFFFF", color="#00875A"];
     queue    [label=<<B>index-queue</B><BR/><FONT POINT-SIZE="10">async events</FONT>>, shape=cylinder, fillcolor="#FFFAE6", color="#FF991F"];
     consumer [label=<<B>indexConsumer</B><BR/><FONT POINT-SIZE="10">300 s · OCR + embeddings</FONT>>, fillcolor="#FFFFFF", color="#00875A", penwidth=2];
 
-    // local AI + CV engines
+    // local AI engines
     subgraph cluster_engines {
       label=<<B>Local engines</B> <FONT POINT-SIZE="10">(bundled, no external APIs)</FONT>>; fontsize=12; fontcolor="#172B4D";
       style="rounded,dashed"; color="#97A0AF"; fillcolor="#FFFFFF";
 
-      opencv [label=<<B>OpenCV.js</B> <FONT POINT-SIZE="10">(WASM)</FONT><BR/><FONT POINT-SIZE="10" COLOR="#6B778C">align · ORB + RANSAC · tolerant diff</FONT>>, fillcolor="#FFEBE6", color="#DE350B"];
       ocr    [label=<<B>Tesseract OCR</B><BR/><FONT POINT-SIZE="10" COLOR="#6B778C">eng.traineddata</FONT>>, fillcolor="#FFF0B3", color="#FF991F"];
       llm    [label=<<B>MiniLM-L6-v2</B> <FONT POINT-SIZE="10">(ONNX, local)</FONT><BR/><FONT POINT-SIZE="10" COLOR="#6B778C">384-dim embeddings</FONT>>, fillcolor="#E6FCFF", color="#00B8D9"];
     }
@@ -73,7 +72,6 @@ digraph Architecture {
   page  -> search   [label=" invoke", color="#6554C0", fontcolor="#6554C0", penwidth=2];
 
   // ───────────── Query flow (blue/teal) ─────────────
-  resolver -> opencv [label=" pixel diff", color="#DE350B", fontcolor="#DE350B", penwidth=2];
   resolver -> chunk  [label=" VEC_COSINE_DISTANCE", color="#0052CC", fontcolor="#0052CC", penwidth=2];
   resolver -> idx    [color="#0052CC", penwidth=2];
   resolver -> api    [label=" attachments · links\n(as user)", color="#0052CC", fontcolor="#0052CC", style=dashed, constraint=false];

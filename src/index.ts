@@ -10,9 +10,7 @@ import migration from "./migration";
 import { forgeSQL } from "./db";
 import { findCandidates } from "./candidates";
 import { imageIndex } from "./entities";
-import { diffPngs, DiffResult } from "./opencv";
 import {
-  downloadAttachment,
   fetchAttachments,
   fetchIssueSummary,
   MAX_ATTACHMENT_BYTES,
@@ -22,15 +20,11 @@ import { backfillChunks, backfillText, indexIssue } from "./indexer";
 import { searchByImage, searchByText } from "./search";
 import { compareIndexed, cosine, IndexedText, StoredMatch } from "./textDiff";
 
-// Two Forge functions share this bundle so that their memory stays separate:
-//  - `handler` (resolver): OpenCV diff + SQL reads, never loads the AI models;
+// Several Forge functions share this bundle so that their memory stays separate:
+//  - `handler` (resolver): SQL reads, never loads the AI models;
 //  - `handlerIssueEvent` queues an issue, `handlerIndexQueue` does OCR + embeddings and writes the index.
 const resolver = new Resolver();
 
-const DEFAULT_THRESHOLD = 30;
-const DEFAULT_TOLERANCE = 2;
-const MAX_TOLERANCE = 10;
-const MAX_SIDE = 1280;
 // Tiny crops sit far from a whole page in embedding space, so score a wide candidate set by words.
 const CANDIDATES_PER_IMAGE = 200;
 const MAX_MATCHES = 3;
@@ -47,37 +41,6 @@ function getIssueKey(req: Request): string {
   }
   return key;
 }
-
-resolver.define(
-  "compare",
-  async (
-    req: Request<{
-      attachmentA: string;
-      attachmentB: string;
-      threshold?: number;
-      tolerance?: number;
-      align?: boolean;
-    }>,
-  ): Promise<DiffResult> => {
-    // Attachments are downloaded as the viewing user, so Jira enforces their permissions; this
-    // also allows comparing with an attachment of another issue (a similar-image match).
-    const [a, b] = await Promise.all([
-      downloadAttachment(req.payload.attachmentA, "user"),
-      downloadAttachment(req.payload.attachmentB, "user"),
-    ]);
-    const threshold = Math.min(255, Math.max(1, req.payload.threshold ?? DEFAULT_THRESHOLD));
-    const tolerance = Math.min(
-      MAX_TOLERANCE,
-      Math.max(0, Math.round(req.payload.tolerance ?? DEFAULT_TOLERANCE)),
-    );
-    return diffPngs(a, b, {
-      threshold,
-      tolerance,
-      align: req.payload.align ?? true,
-      maxSide: MAX_SIDE,
-    });
-  },
-);
 
 /** Index rows (OCR words + embedding) of the given attachments of this issue. */
 async function loadIndexed(attachmentIds: string[]) {
@@ -230,7 +193,7 @@ resolver.define("linkIssue", async (req: Request<{ issueKey: string }>): Promise
 export const handler = resolver.getDefinitions();
 
 // Global page "Screenshot search": its own function, because it loads the models (embeddings, OCR)
-// that must not share memory with the OpenCV diff.
+// that must not share memory with the issue panel resolver.
 const MAX_QUERY_CHARS = 200;
 const MAX_QUERY_IMAGE_BYTES = 6 * 1024 * 1024;
 const searchResolver = new Resolver();
@@ -249,7 +212,7 @@ searchResolver.define("searchImage", async (req: Request<{ imageBase64: string }
 
 export const handlerSearch = searchResolver.getDefinitions();
 
-// --- background indexing (separate Forge function, so the models never share the OpenCV memory)
+// --- background indexing (separate Forge function, so the models never share memory with the resolver)
 
 export const handlerIssueEvent = async (event: { issue?: { key?: string } }): Promise<void> => {
   const key = event.issue?.key;

@@ -1,6 +1,6 @@
 modules:
   jira:issuePanel:
-    - key: opencv-image-diff-panel
+    - key: screenshot-insights-panel
       resource: main
       resolver:
         function: resolver
@@ -32,16 +32,16 @@ modules:
     - key: main
       engine: mysql
   function:
-    # OpenCV diff + SQL reads (the AI models are never loaded here)
+    # issue panel: SQL reads (the AI models are never loaded here)
     - key: resolver
       handler: index.handler
-    # global page: embeddings + OCR of the query, never OpenCV
+    # global page: embeddings + OCR of the query
     - key: searchResolver
       handler: index.handlerSearch
     # light: only puts the issue on the indexing queue
     - key: onIssueEvent
       handler: index.handlerIssueEvent
-    # OCR + embeddings in their own function, so the models never share memory with OpenCV
+    # OCR + embeddings in their own function, so the models never share memory with the panel resolver
     - key: indexConsumer
       handler: index.handlerIndexQueue
       timeoutSeconds: 300
