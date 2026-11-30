@@ -265,6 +265,43 @@ describe("IndexProgress: live events", () => {
     expect(screen.getByText("Up to date")).toBeInTheDocument();
   });
 
+  it("is not thrown by Forge's control message SUBSCRIPTION_STARTED, and takes it as a working connection", async () => {
+    snapshot = progress();
+    render(<IndexProgress />);
+    await live();
+    act(() => listener("Updating"));
+    expect(() => act(() => listener("SUBSCRIPTION_STARTED"))).not.toThrow();
+    expect(screen.getByText(/40 indexed · 8 waiting · 2 failed/)).toBeInTheDocument();
+    expect(screen.getByText("Live")).toBeInTheDocument();
+  });
+
+  it("shows Live as soon as Forge says the subscription started, before any snapshot", async () => {
+    bridge.realtime.subscribeGlobal.mockImplementation(async (_channel, cb: Listener) => {
+      listener = cb;
+      return { unsubscribe };
+    });
+    render(<IndexProgress />);
+    await screen.findByText(/40 indexed/);
+    act(() => listener({}, new Error("lost")));
+    await screen.findByText("Updating every 30 s");
+    act(() => listener("SUBSCRIPTION_STARTED"));
+    expect(await live()).toBeInTheDocument();
+  });
+
+  it.each([
+    ["text that is not JSON", "hello"],
+    ["JSON that is not a snapshot", JSON.stringify({ hello: "world" })],
+    ["an object without the counts", { status: "idle" }],
+    ["a snapshot with a count that is not a number", progress({ indexed: "many" })],
+    ["a number", 42],
+    ["null", null],
+  ])("ignores %s without changing the progress", async (_name, payload) => {
+    render(<IndexProgress />);
+    await live();
+    expect(() => act(() => listener(payload))).not.toThrow();
+    expect(screen.getByText(/40 indexed · 8 waiting · 2 failed/)).toBeInTheDocument();
+  });
+
   it("falls back to polling when the subscription reports an error, and logs the error", async () => {
     const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
     render(<IndexProgress />);

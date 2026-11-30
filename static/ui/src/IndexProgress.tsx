@@ -37,6 +37,33 @@ const FALLBACK_POLL_MS = 30_000;
 const REFRESH_BEFORE_EXPIRY_MS = 60_000;
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
+/** Sent by Forge when the subscription is ready: a plain string, not a progress snapshot. */
+const SUBSCRIPTION_STARTED = "SUBSCRIPTION_STARTED";
+
+/**
+ * The progress snapshot of an event, or null for anything else. The channel also carries control
+ * messages such as "SUBSCRIPTION_STARTED", which are not JSON and must not throw.
+ */
+const parseProgress = (payload: unknown): Progress | null => {
+  let data = payload;
+  if (typeof payload === "string") {
+    try {
+      data = JSON.parse(payload);
+    } catch {
+      return null;
+    }
+  }
+  const p = data as Partial<Progress> | null;
+  const valid =
+    typeof p === "object" &&
+    p !== null &&
+    typeof p.indexed === "number" &&
+    typeof p.pending === "number" &&
+    typeof p.failed === "number" &&
+    typeof p.status === "string";
+  return valid ? (p as Progress) : null;
+};
+
 /** Token expiry as epoch milliseconds (accepts seconds, milliseconds or an ISO string). */
 const expiryMs = (expiresAt: string | number): number => {
   const value = typeof expiresAt === "number" ? expiresAt : Date.parse(expiresAt);
@@ -95,9 +122,10 @@ export const IndexProgress = () => {
               setLive(false);
               return;
             }
-            const data = (typeof payload === "string" ? JSON.parse(payload) : payload) as Progress;
-            setProgress(data);
-            setLive(true);
+            const data = parseProgress(payload);
+            if (data) setProgress(data);
+            // a snapshot, or Forge saying the subscription is ready: the connection works
+            if (data || payload === SUBSCRIPTION_STARTED) setLive(true);
           },
           { token },
         );
