@@ -1,0 +1,49 @@
+name: Forge deploy (reusable)
+
+on:
+  workflow_call:
+    inputs:
+      environment:
+        description: Forge environment (development, staging, production)
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    # GitHub environment: holds FORGE_EMAIL / FORGE_API_TOKEN and, for production,
+    # the "required reviewers" protection.
+    environment: ${{ inputs.environment }}
+    # One deploy per Forge environment at a time; a newer push replaces a queued one.
+    concurrency:
+      group: forge-${{ inputs.environment }}
+      cancel-in-progress: false
+    env:
+      FORGE_EMAIL: ${{ secrets.FORGE_EMAIL }}
+      FORGE_API_TOKEN: ${{ secrets.FORGE_API_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
+      # forge deploy bundles src/ itself, so the backend dependencies must be installed
+      - name: Install backend dependencies
+        run: npm ci
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: build
+
+      - name: Unpack build output
+        run: tar -xzf build.tgz && rm build.tgz
+
+      - name: Install Forge CLI
+        run: npm install -g @forge/cli
+
+      - name: Deploy
+        run: forge deploy --non-interactive -e ${{ inputs.environment }}

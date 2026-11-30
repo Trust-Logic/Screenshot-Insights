@@ -1,0 +1,87 @@
+name: Build and deploy
+
+# - any branch except main  -> development
+# - main                    -> staging
+# - production              -> manual run ("Run workflow") selecting a tag (v*), never automatic
+on:
+  push:
+    branches: ["**"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  NODE_VERSION: "24"
+
+jobs:
+  build:
+    name: Build
+    runs-on: ubuntu-latest
+    # A manual run is only allowed from a tag: that is the production release.
+    if: github.event_name == 'push' || startsWith(github.ref, 'refs/tags/')
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            ai-lib/package-lock.json
+            static/ui/package-lock.json
+
+      - name: Install backend dependencies
+        run: npm ci
+
+      - name: Type-check
+        run: npm run build:ci
+
+      # arm64 ONNX runtime binary + Tesseract worker, shipped through extraFiles
+      - name: Build AI sidecar
+        run: |
+          npm --prefix ai-lib ci
+          npm --prefix ai-lib run build:arm64
+
+      - name: Build Custom UI
+        run: |
+          npm --prefix static/ui ci
+          npm --prefix static/ui run build
+
+      # Forge deploys the directory as is, so hand the built tree to the deploy jobs.
+      - name: Pack build output
+        run: tar -czf build.tgz ai-lib/dist static/ui/build-static
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: build
+          path: build.tgz
+          retention-days: 7
+
+  deploy-development:
+    name: Deploy to development
+    needs: build
+    if: github.event_name == 'push' && github.ref_type == 'branch' && github.ref != 'refs/heads/main'
+    uses: ./.github/workflows/forge-deploy.yml
+    with:
+      environment: development
+    secrets: inherit
+
+  deploy-staging:
+    name: Deploy to staging
+    needs: build
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    uses: ./.github/workflows/forge-deploy.yml
+    with:
+      environment: staging
+    secrets: inherit
+
+  deploy-production:
+    name: Deploy to production
+    needs: build
+    if: github.event_name == 'workflow_dispatch' && startsWith(github.ref, 'refs/tags/v')
+    uses: ./.github/workflows/forge-deploy.yml
+    with:
+      environment: production
+    secrets: inherit
