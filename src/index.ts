@@ -20,7 +20,7 @@ import {
   createdSince,
   getWindowCutoff,
 } from "./settings";
-import { describeError, getProgress, signSubscribeToken } from "./progress";
+import { describeError, getProgress } from "./progress";
 import { discover, indexBatch, startDiscovery } from "./sync";
 import { searchByImage, searchByText } from "./search";
 import { compareIndexed, cosine, IndexedText, StoredMatch } from "./textDiff";
@@ -240,16 +240,11 @@ adminResolver.define("getSettings", async () => ({
   windowOptions: [...WINDOW_MONTH_OPTIONS],
 }));
 
-// Progress of the catch-up job: a snapshot from the tables, and a token to follow it live. Both
-// are for Jira administrators only; without the token nobody can subscribe to the channel.
+// Progress of the catch-up job, read from the tables. For Jira administrators only: the realtime
+// event only says "refresh", the page then asks for the state here.
 adminResolver.define("getProgress", async () => {
   await requireJiraAdmin();
   return getProgress();
-});
-
-adminResolver.define("getRealtimeToken", async () => {
-  await requireJiraAdmin();
-  return signSubscribeToken();
 });
 
 // "Index now": the same scan the hourly trigger starts, so an administrator does not have to wait.

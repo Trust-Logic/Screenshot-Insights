@@ -81,17 +81,16 @@ There is a single migration, `v1`, that creates the three tables with their inde
 
 ## Resolvers
 
-| Function         | Resolver           | Description                                                                   |
-| ---------------- | ------------------ | ----------------------------------------------------------------------------- |
-| `resolver`       | `findSimilar`      | Similar images of the current issue's PNG attachments                         |
-| `resolver`       | `scanIssue`        | Queue the current issue for (re)indexing                                      |
-| `resolver`       | `linkIssue`        | Create a `Relates` link to another issue                                      |
-| `searchResolver` | `searchText`       | `{ query }` (max 200 chars)                                                   |
-| `searchResolver` | `searchImage`      | `{ imageBase64 }` (max 6 MB)                                                  |
-| `adminResolver`  | `getSettings`      | `{ windowMonths, windowOptions }`                                             |
-| `adminResolver`  | `getProgress`      | Progress snapshot from `image_index` / `index_task`; Jira administrators only |
-| `adminResolver`  | `getRealtimeToken` | Subscribe-only token for the progress channel; Jira administrators only       |
-| `adminResolver`  | `saveSettings`     | `{ windowMonths }` (3, 6 or 9); Jira administrators only                      |
+| Function         | Resolver       | Description                                                                   |
+| ---------------- | -------------- | ----------------------------------------------------------------------------- |
+| `resolver`       | `findSimilar`  | Similar images of the current issue's PNG attachments                         |
+| `resolver`       | `scanIssue`    | Queue the current issue for (re)indexing                                      |
+| `resolver`       | `linkIssue`    | Create a `Relates` link to another issue                                      |
+| `searchResolver` | `searchText`   | `{ query }` (max 200 chars)                                                   |
+| `searchResolver` | `searchImage`  | `{ imageBase64 }` (max 6 MB)                                                  |
+| `adminResolver`  | `getSettings`  | `{ windowMonths, windowOptions }`                                             |
+| `adminResolver`  | `getProgress`  | Progress snapshot from `image_index` / `index_task`; Jira administrators only |
+| `adminResolver`  | `saveSettings` | `{ windowMonths }` (3, 6 or 9); Jira administrators only                      |
 
 `handlerDebugIndex` in `src/index.ts` is a development helper (list the index, reset/re-index an issue, dump candidate metrics). It is **not** wired in `manifest.yml` (it has no authentication), so add a web trigger only temporarily if you need it.
 
@@ -160,7 +159,7 @@ Tests (vitest): `npm test` runs all of them, `npm run test:coverage` also writes
 
 - **Backend** (`test/`): the Forge packages (`@forge/api`, `@forge/events`, `@forge/kvs`, `@forge/realtime`) and Forge SQL are replaced by test doubles (`test/helpers/db.ts` is a recording stand-in for `forgeSQL`). They cover the matching heuristics, settings, Jira calls, indexing, the hourly scan and batches, progress and realtime, search, and every resolver including the administrator checks. The vector search is checked against the SQL a real Drizzle builder generates (filter by `created_at` first, then `VEC_COSINE_DISTANCE`).
 - **AI sidecar** (`test/ai.test.ts`, `test/aiLib*.test.ts`): the loader (`src/ai.ts`) runs against a fake sidecar bundle in a temporary directory, and `ai-lib/src/index.ts` against replaced `@huggingface/transformers` and `tesseract.js` (see `test/stubs/`, wired through `resolve.alias` and `paths`, so the sidecar's own `node_modules` are not needed). The sidecar's Vite configuration, including the onnxruntime inlining plugin, is tested too. The real models, the native ONNX runtime and the OCR worker are not run: that is only possible in a deployed function.
-- **Custom UI** (`static/ui/test/`): React Testing Library on jsdom with `@forge/bridge` replaced: the issue panel, the search page (text, paste, drop, file), the admin page, the live progress (snapshot, realtime events, token renewal, polling fallback) and the entry point that picks the page of each Forge module.
+- **Custom UI** (`static/ui/test/`): React Testing Library on jsdom with `@forge/bridge` replaced: the issue panel, the search page (text, paste, drop, file), the admin page, the progress (the first snapshot, and the state read again on every realtime event) and the entry point that picks the page of each Forge module.
 
 Other scripts: `npm run format` / `format:check` (oxfmt), `npm run lint` / `lint:fix` (oxlint), `npm run knip` (unused code), `npm run check` (format, lint, type-check, knip and tests), `npm run forge:debug`.
 
@@ -174,23 +173,22 @@ The similarity logic is heuristic, not a calibrated classifier. Thresholds live 
 
 ### Indexing progress (admin page)
 
-**If the live events do not arrive.** The label next to the status tells which side is wrong. _Updating every 30 s_ means the page could not subscribe (the token request or the subscription failed: see the browser console, "The progress subscription failed"). _Live_ with no updates means the page is subscribed but nothing was delivered: look in `forge logs` for the job side, which prints `Published the progress (…, event <id>)` on success, or `Could not sign the publish token` / `Could not publish the progress` with the reason as JSON.
-
-**Errors are shown, not only logged.** The scan and the batches run in the background, so a failure used to be visible only in `forge logs`. Now `discover` and `indexBatch` catch an exception, store it in KVS (`index_last_error_scan` / `index_last_error_batch`: job, time, message), publish it in the progress event and rethrow it, so Forge still marks the run as failed. The page shows it in red as **Last error** until a later run of the same job succeeds. A failed batch also ends the chain's heartbeat, so the status turns to **Stalled** at once.
+**Errors are shown, not only logged.** The scan and the batches run in the background, so a failure used to be visible only in `forge logs`. Now `discover` and `indexBatch` catch an exception, store it in KVS (`index_last_error_scan` / `index_last_error_batch`: job, time, message), notify the admin page and rethrow it, so Forge still marks the run as failed. The page shows it in red as **Last error** until a later run of the same job succeeds. A failed batch also ends the chain's heartbeat, so the status turns to **Stalled** at once.
 
 **Stalled.** When tasks are waiting but no batch has reported for 10 minutes (it stopped or failed), the status is **Stalled** with a hint to press **Index now**, instead of a forever "Indexing".
 
-**No SQL on the page.** When the failure is a failed SQL query, the page shows only "An SQL query failed": neither the query nor the database's answer are stored in KVS or sent in the event. Other failures (a Jira search, OCR, ...) show their message.
+**No SQL on the page.** When the failure is a failed SQL query, the page shows only "An SQL query failed": neither the query nor the database's answer is stored in KVS or returned by `getProgress`. Other failures (a Jira search, OCR, ...) show their message.
 
 **Logs show the real reason.** Forge SQL errors only say "Unknown SQL execution error" and keep the cause in `cause.context.debug`, which a log prints as `[Object]`. `describeError` (`src/progress.ts`) adds the error code, the debug field and the query to the log (never to the page); it is used for the logs of the batches, the scan and the issue indexing.
 
-The **Index now** button starts the same scan as the hourly trigger (`startIndexing`, administrators only), so nobody has to wait for the next hour; the progress below then updates live.
+The **Index now** button starts the same scan as the hourly trigger (`startIndexing`, administrators only), so nobody has to wait for the next hour; the progress below then updates with the events of the job.
 
 The admin page shows the progress of the catch-up job: **indexed** (screenshots of the window in `image_index`), **waiting** and **failed** (`index_task`), as a progress bar and a status (Scanning / Indexing / Up to date).
 
 - The page loads a **snapshot from the tables** at once (`getProgress`), so it is right even when no event arrives.
-- The jobs (`discoverConsumer`, `indexBatchConsumer`) then publish the same snapshot with **`@forge/realtime`** (`publishGlobal`, in `src/progress.ts`) when a scan starts and ends and after every batch; the page subscribes with `realtime.subscribeGlobal` and updates live. Without a live connection it polls the snapshot every 30 s.
-- **Only administrators receive the events.** The channel is a _signed_ channel: subscribing needs a token, and `getRealtimeToken` issues one (subscribe-only, short-lived, renewed by the page before it expires) only after checking that the caller has the Jira `ADMINISTER` permission. The jobs publish with their own publish-only token. The events carry counts only, never issue keys, file names or text.
+- The jobs (`discoverConsumer`, `indexBatchConsumer`) send a `{ type: "admin" }` event with **`@forge/realtime`** (`publishGlobal`, in `src/progress.ts`) when a scan starts and ends and after every batch. The event carries **no data**, it only says that the state changed; the page subscribes with `realtime.subscribeGlobal`, and on the event it asks `getProgress` for the state again.
+- **No tokens, and it does not matter who receives the event:** it holds nothing, and the state itself comes from `getProgress`, which only Jira administrators can call.
+- There is **no polling**: the page reads the state at first and again on every event. The jobs send an event when a scan starts and ends and after every batch, so it arrives during the progress. The label next to the status says whether it is _Live_ (an event has arrived), _Connected_ (subscribed, nothing yet) or _Not connected_ (the subscription failed; reload the page).
 
 ## Permissions (scopes)
 

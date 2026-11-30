@@ -1,5 +1,5 @@
 import React from "react";
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -17,26 +17,21 @@ const progress = (over: Record<string, unknown> = {}) => ({
   pending: 8,
   failed: 2,
   status: "indexing",
+  lastError: null,
   at: "2026-11-30T12:00:00.000Z",
   ...over,
 });
+const idle = () => progress({ status: "idle" });
 
 let listener: Listener;
 let unsubscribe: ReturnType<typeof vi.fn>;
 let snapshot: Record<string, unknown>;
-let tokenResult: () => unknown;
 
 beforeEach(() => {
   snapshot = progress();
-  tokenResult = () => ({
-    channel: "index-progress",
-    token: "TOKEN",
-    expiresAt: Date.now() + 600_000,
-  });
   unsubscribe = vi.fn().mockResolvedValue(undefined);
   bridge.invoke.mockReset().mockImplementation(async (name: string) => {
     if (name === "getProgress") return snapshot;
-    if (name === "getRealtimeToken") return tokenResult();
     if (name === "startIndexing") return { started: true };
     throw new Error(`unexpected ${name}`);
   });
@@ -48,7 +43,15 @@ beforeEach(() => {
 afterEach(() => vi.useRealTimers());
 
 const calls = (name: string) => bridge.invoke.mock.calls.filter((c) => c[0] === name).length;
-const live = () => screen.findByText("Live");
+// the page is subscribed once it asked Forge for the subscription
+const subscribed = () => waitFor(() => expect(bridge.realtime.subscribeGlobal).toHaveBeenCalled());
+// the event of the jobs: it carries no data, only the type
+const adminEvent = () => act(() => listener({ type: "admin" }));
+const settle = async (ms: number) => {
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(ms);
+  });
+};
 
 describe("IndexProgress: the first snapshot", () => {
   it("shows the counts and the percentage straight from the tables", async () => {
@@ -81,10 +84,8 @@ describe("IndexProgress: the first snapshot", () => {
   });
 
   it("shows an error when the snapshot cannot be loaded", async () => {
-    bridge.invoke.mockImplementation(async (name: string) => {
-      if (name === "getProgress")
-        throw new Error("Only Jira administrators can change these settings");
-      return tokenResult();
+    bridge.invoke.mockImplementation(async () => {
+      throw new Error("Only Jira administrators can change these settings");
     });
     render(<IndexProgress />);
     expect(await screen.findByText("Could not load the indexing progress")).toBeInTheDocument();
@@ -96,7 +97,7 @@ describe("IndexProgress: errors and a stalled job", () => {
   const failure = (over: Record<string, unknown> = {}) => ({
     job: "batch",
     at: "2026-11-30T19:37:48.000Z",
-    message: "SQL_EXECUTION_ERROR: Unknown SQL execution error (syntax error near '?')",
+    message: "An SQL query failed",
     ...over,
   });
 
@@ -105,7 +106,7 @@ describe("IndexProgress: errors and a stalled job", () => {
     render(<IndexProgress />);
     expect(await screen.findByText("Last error")).toBeInTheDocument();
     expect(screen.getByText(/An indexing batch failed on/)).toBeInTheDocument();
-    expect(screen.getByText(/syntax error near '\?'/)).toBeInTheDocument();
+    expect(screen.getByText(/An SQL query failed/)).toBeInTheDocument();
   });
 
   it("names the scan when the scan failed", async () => {
@@ -118,24 +119,19 @@ describe("IndexProgress: errors and a stalled job", () => {
   });
 
   it("shows no error when none was recorded", async () => {
-    snapshot = progress({ lastError: null });
     render(<IndexProgress />);
     await screen.findByText(/40 indexed/);
     expect(screen.queryByText("Last error")).not.toBeInTheDocument();
   });
 
-  it("shows no error for a snapshot from an older version without the field", async () => {
+  it("shows an error that arrives with an event, and removes it after the next success", async () => {
     render(<IndexProgress />);
-    await screen.findByText(/40 indexed/);
-    expect(screen.queryByText("Last error")).not.toBeInTheDocument();
-  });
-
-  it("shows an error that arrives as a live event, and removes it after the next success", async () => {
-    render(<IndexProgress />);
-    await live();
-    act(() => listener(progress({ status: "stalled", lastError: failure() })));
+    await subscribed();
+    snapshot = progress({ status: "stalled", lastError: failure() });
+    adminEvent();
     expect(await screen.findByText("Last error")).toBeInTheDocument();
-    act(() => listener(progress({ status: "indexing", lastError: null })));
+    snapshot = progress({ status: "indexing", lastError: null, at: "2026-11-30T12:01:00.000Z" });
+    adminEvent();
     await waitFor(() => expect(screen.queryByText("Last error")).not.toBeInTheDocument());
   });
 
@@ -163,11 +159,13 @@ describe("IndexProgress: errors and a stalled job", () => {
     expect(screen.queryByText("Indexing has stopped")).not.toBeInTheDocument();
   });
 
-  it("goes back to normal when a live event says it is indexing again", async () => {
+  it("goes back to normal when the next state says it is indexing again", async () => {
     snapshot = progress({ status: "stalled" });
     render(<IndexProgress />);
     await screen.findByText("Indexing has stopped");
-    act(() => listener(progress({ status: "indexing" })));
+    await subscribed();
+    snapshot = progress({ status: "indexing", at: "2026-11-30T12:01:00.000Z" });
+    adminEvent();
     await waitFor(() => expect(screen.queryByText("Indexing has stopped")).not.toBeInTheDocument());
     expect(screen.getByText("Indexing")).toBeInTheDocument();
   });
@@ -188,8 +186,7 @@ describe("IndexProgress: Index now", () => {
     bridge.invoke.mockImplementation(async (name: string) => {
       if (name === "startIndexing")
         throw new Error("Only Jira administrators can change these settings");
-      if (name === "getProgress") return snapshot;
-      return tokenResult();
+      return snapshot;
     });
     render(<IndexProgress />);
     await user.click(await screen.findByRole("button", { name: "Index now" }));
@@ -203,8 +200,7 @@ describe("IndexProgress: Index now", () => {
     let fail = true;
     bridge.invoke.mockImplementation(async (name: string) => {
       if (name === "startIndexing" && fail) throw new Error("queue busy");
-      if (name === "getProgress") return snapshot;
-      return tokenResult();
+      return snapshot;
     });
     render(<IndexProgress />);
     await user.click(await screen.findByRole("button", { name: "Index now" }));
@@ -215,21 +211,9 @@ describe("IndexProgress: Index now", () => {
     expect(screen.queryByText("queue busy")).not.toBeInTheDocument();
   });
 
-  it("keeps the progress live after the scan was started", async () => {
-    const user = userEvent.setup();
-    render(<IndexProgress />);
-    await live();
-    await user.click(screen.getByRole("button", { name: "Index now" }));
-    await screen.findByText("Indexing started");
-    act(() => listener(progress({ indexed: 41, pending: 7, failed: 2, status: "scanning" })));
-    expect(await screen.findByText("Scanning issues")).toBeInTheDocument();
-    expect(screen.getByText(/41 indexed · 7 waiting/)).toBeInTheDocument();
-  });
-
   it("is not offered when the progress could not be loaded", async () => {
-    bridge.invoke.mockImplementation(async (name: string) => {
-      if (name === "getProgress") throw new Error("denied");
-      return tokenResult();
+    bridge.invoke.mockImplementation(async () => {
+      throw new Error("denied");
     });
     render(<IndexProgress />);
     await screen.findByText("Could not load the indexing progress");
@@ -237,201 +221,189 @@ describe("IndexProgress: Index now", () => {
   });
 });
 
-describe("IndexProgress: live events", () => {
-  it("subscribes to the channel with the token the administrator was given", async () => {
+describe("IndexProgress: the admin event", () => {
+  it("subscribes to the channel of the admin page, with no token", async () => {
     render(<IndexProgress />);
-    await live();
+    await subscribed();
     expect(bridge.realtime.subscribeGlobal).toHaveBeenCalledWith(
       "index-progress",
       expect.any(Function),
-      { token: "TOKEN" },
     );
+    expect(bridge.realtime.subscribeGlobal.mock.calls[0]).toHaveLength(2);
   });
 
-  it("updates the counts when an event arrives", async () => {
+  it("asks for the state when an admin event arrives, and shows it", async () => {
     render(<IndexProgress />);
-    await live();
-    act(() => listener(progress({ indexed: 49, pending: 1, failed: 0, status: "indexing" })));
+    await screen.findByText(/40 indexed/);
+    await subscribed();
+    const before = calls("getProgress");
+    snapshot = progress({ indexed: 49, pending: 1, failed: 0, at: "2026-11-30T12:05:00.000Z" });
+    adminEvent();
     expect(await screen.findByText(/49 indexed · 1 waiting · 0 failed · 98%/)).toBeInTheDocument();
+    expect(calls("getProgress")).toBe(before + 1);
   });
 
-  it("accepts an event sent as JSON text", async () => {
+  it("takes nothing from the event itself: the numbers come from the resolver", async () => {
     render(<IndexProgress />);
-    await live();
-    act(() =>
-      listener(JSON.stringify(progress({ indexed: 50, pending: 0, failed: 0, status: "idle" }))),
-    );
+    await screen.findByText(/40 indexed/);
+    await subscribed();
+    act(() => listener({ type: "admin", indexed: 999, pending: 999, failed: 999, status: "idle" }));
+    await waitFor(() => expect(calls("getProgress")).toBeGreaterThanOrEqual(2));
+    expect(screen.getByText(/40 indexed · 8 waiting · 2 failed/)).toBeInTheDocument();
+    expect(screen.queryByText(/999/)).not.toBeInTheDocument();
+  });
+
+  it("accepts the event sent as JSON text", async () => {
+    render(<IndexProgress />);
+    await screen.findByText(/40 indexed/);
+    await subscribed();
+    snapshot = progress({
+      indexed: 50,
+      pending: 0,
+      failed: 0,
+      status: "idle",
+      at: "2026-11-30T12:05:00.000Z",
+    });
+    act(() => listener(JSON.stringify({ type: "admin" })));
     expect(await screen.findByText(/50 indexed · 0 waiting · 0 failed · 100%/)).toBeInTheDocument();
     expect(screen.getByText("Up to date")).toBeInTheDocument();
   });
 
-  it("is not thrown by Forge's control message SUBSCRIPTION_STARTED, and takes it as a working connection", async () => {
-    snapshot = progress();
-    render(<IndexProgress />);
-    await live();
-    act(() => listener("Updating"));
-    expect(() => act(() => listener("SUBSCRIPTION_STARTED"))).not.toThrow();
-    expect(screen.getByText(/40 indexed · 8 waiting · 2 failed/)).toBeInTheDocument();
-    expect(screen.getByText("Live")).toBeInTheDocument();
-  });
-
-  it("shows Live as soon as Forge says the subscription started, before any snapshot", async () => {
-    bridge.realtime.subscribeGlobal.mockImplementation(async (_channel, cb: Listener) => {
-      listener = cb;
-      return { unsubscribe };
-    });
-    render(<IndexProgress />);
-    await screen.findByText(/40 indexed/);
-    act(() => listener({}, new Error("lost")));
-    await screen.findByText("Updating every 30 s");
-    act(() => listener("SUBSCRIPTION_STARTED"));
-    expect(await live()).toBeInTheDocument();
-  });
-
   it.each([
+    ["Forge's SUBSCRIPTION_STARTED", "SUBSCRIPTION_STARTED"],
     ["text that is not JSON", "hello"],
-    ["JSON that is not a snapshot", JSON.stringify({ hello: "world" })],
-    ["an object without the counts", { status: "idle" }],
-    ["a snapshot with a count that is not a number", progress({ indexed: "many" })],
+    ["an event of another type", { type: "other" }],
+    ["an object without a type", { hello: "world" }],
+    ["JSON text of another type", JSON.stringify({ type: "other" })],
     ["a number", 42],
     ["null", null],
-  ])("ignores %s without changing the progress", async (_name, payload) => {
+  ])("does not ask for the state for %s, and does not throw", async (_name, payload) => {
     render(<IndexProgress />);
-    await live();
+    await screen.findByText(/40 indexed/);
+    await subscribed();
+    const before = calls("getProgress");
     expect(() => act(() => listener(payload))).not.toThrow();
+    expect(calls("getProgress")).toBe(before);
     expect(screen.getByText(/40 indexed · 8 waiting · 2 failed/)).toBeInTheDocument();
   });
 
-  it("falls back to polling when the subscription reports an error, and logs the error", async () => {
+  it("says Connected, not Live, until an admin event has really arrived", async () => {
+    snapshot = idle();
+    render(<IndexProgress />);
+    await subscribed();
+    expect(await screen.findByText("Connected")).toBeInTheDocument();
+    expect(screen.queryByText("Live")).not.toBeInTheDocument();
+    adminEvent();
+    expect(await screen.findByText("Live")).toBeInTheDocument();
+  });
+
+  it("takes Forge's SUBSCRIPTION_STARTED as a working connection, but not yet as Live", async () => {
+    snapshot = idle();
+    render(<IndexProgress />);
+    await screen.findByText(/40 indexed/);
+    await subscribed();
+    act(() => listener({}, new Error("lost")));
+    await screen.findByText("Not connected");
+    act(() => listener("SUBSCRIPTION_STARTED"));
+    expect(await screen.findByText("Connected")).toBeInTheDocument();
+    expect(screen.queryByText("Live")).not.toBeInTheDocument();
+  });
+
+  it("says Not connected when the subscription reports an error, and logs the error", async () => {
     const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
     render(<IndexProgress />);
-    await live();
+    await subscribed();
     act(() => listener({}, new Error("connection lost")));
-    expect(await screen.findByText("Updating every 30 s")).toBeInTheDocument();
+    expect(await screen.findByText("Not connected")).toBeInTheDocument();
     expect(error).toHaveBeenCalledWith("The progress subscription failed:", expect.any(Error));
   });
 
-  it("goes live again after the next event", async () => {
+  it("goes live again after the next admin event", async () => {
     render(<IndexProgress />);
-    await live();
+    await subscribed();
     act(() => listener({}, new Error("lost")));
-    await screen.findByText("Updating every 30 s");
-    act(() => listener(progress()));
-    expect(await live()).toBeInTheDocument();
+    await screen.findByText("Not connected");
+    adminEvent();
+    expect(await screen.findByText("Live")).toBeInTheDocument();
   });
 
-  it("polls the snapshot every 30 s without a live connection", async () => {
+  it("keeps the snapshot and says Not connected when the subscription cannot be made", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
     bridge.realtime.subscribeGlobal.mockRejectedValue(new Error("no realtime"));
-    vi.spyOn(console, "error").mockImplementation(() => undefined);
-    vi.useFakeTimers();
     render(<IndexProgress />);
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(0);
-    });
-    expect(screen.getByText("Updating every 30 s")).toBeInTheDocument();
-    expect(calls("getProgress")).toBe(1);
-
-    snapshot = progress({ indexed: 45, pending: 3, failed: 2 });
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(30_000);
-    });
-    expect(calls("getProgress")).toBe(2);
-    expect(screen.getByText(/45 indexed · 3 waiting/)).toBeInTheDocument();
-  });
-
-  it("does not poll while the connection is live", async () => {
-    vi.useFakeTimers();
-    render(<IndexProgress />);
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(0);
-    });
-    expect(screen.getByText("Live")).toBeInTheDocument();
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(90_000);
-    });
-    expect(calls("getProgress")).toBe(1);
-  });
-
-  it("keeps the snapshot and polls when no token can be had", async () => {
-    vi.spyOn(console, "error").mockImplementation(() => undefined);
-    bridge.invoke.mockImplementation(async (name: string) => {
-      if (name === "getProgress") return snapshot;
-      throw new Error("Only Jira administrators can change these settings");
-    });
-    render(<IndexProgress />);
-    expect(await screen.findByText("Updating every 30 s")).toBeInTheDocument();
+    expect(await screen.findByText("Not connected")).toBeInTheDocument();
     expect(screen.getByText(/40 indexed/)).toBeInTheDocument();
-    expect(bridge.realtime.subscribeGlobal).not.toHaveBeenCalled();
   });
 });
 
-describe("IndexProgress: the token", () => {
-  const renewalAfter = async (expiresAt: unknown, waitMs: number) => {
+describe("IndexProgress: no polling, only the events", () => {
+  const quiet = async () => {
     vi.useFakeTimers();
-    tokenResult = () => ({ channel: "index-progress", token: "TOKEN", expiresAt });
     render(<IndexProgress />);
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(0);
-    });
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(waitMs);
-    });
+    await settle(0);
+    expect(calls("getProgress")).toBe(1);
   };
 
-  it("is renewed a minute before it expires: the old subscription ends, a new token is asked for", async () => {
-    await renewalAfter(Date.now() + 180_000, 121_000);
-    expect(unsubscribe).toHaveBeenCalledTimes(1);
-    expect(calls("getRealtimeToken")).toBe(2);
-    expect(bridge.realtime.subscribeGlobal).toHaveBeenCalledTimes(2);
+  it("asks for the state once at first, and then never by itself, whatever the status", async () => {
+    // a running job: the old polling would have asked every 5 s
+    await quiet();
+    await settle(10 * 60_000);
+    expect(calls("getProgress")).toBe(1);
   });
 
-  it("is not renewed before that", async () => {
-    await renewalAfter(Date.now() + 180_000, 100_000);
-    expect(calls("getRealtimeToken")).toBe(1);
-    expect(unsubscribe).not.toHaveBeenCalled();
+  it("does not ask by itself when the page is not connected either", async () => {
+    snapshot = idle();
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    bridge.realtime.subscribeGlobal.mockRejectedValue(new Error("no realtime"));
+    await quiet();
+    expect(screen.getByText("Not connected")).toBeInTheDocument();
+    await settle(10 * 60_000);
+    expect(calls("getProgress")).toBe(1);
   });
 
-  it("understands an expiry given in epoch seconds", async () => {
-    await renewalAfter(Math.floor(Date.now() / 1000) + 180, 121_000);
-    expect(calls("getRealtimeToken")).toBe(2);
+  it("does not ask by itself after Index now: the events of the job do it", async () => {
+    snapshot = idle();
+    await quiet();
+    fireEvent.click(screen.getByRole("button", { name: "Index now" }));
+    await settle(0);
+    expect(calls("startIndexing")).toBe(1);
+    await settle(10 * 60_000);
+    expect(calls("getProgress")).toBe(1);
   });
 
-  it("understands an expiry given as an ISO date", async () => {
-    await renewalAfter(new Date(Date.now() + 180_000).toISOString(), 121_000);
-    expect(calls("getRealtimeToken")).toBe(2);
+  it("asks once for every event that arrives during the progress", async () => {
+    await quiet();
+    for (const indexed of [41, 42, 43]) {
+      snapshot = progress({ indexed, at: `2026-11-30T12:0${indexed - 40}:00.000Z` });
+      adminEvent();
+      await settle(0);
+    }
+    expect(calls("getProgress")).toBe(4);
+    expect(screen.getByText(/43 indexed/)).toBeInTheDocument();
   });
 
-  it("is renewed after ten minutes when the expiry cannot be read", async () => {
-    await renewalAfter("not a date", 9 * 60_000 - 1000);
-    expect(calls("getRealtimeToken")).toBe(1);
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(2000);
-    });
-    expect(calls("getRealtimeToken")).toBe(2);
+  it("does not let an older snapshot replace a newer one", async () => {
+    vi.useRealTimers();
+    snapshot = progress({ indexed: 49, pending: 1, at: "2026-11-30T12:05:00.000Z" });
+    render(<IndexProgress />);
+    await screen.findByText(/49 indexed · 1 waiting/);
+    await subscribed();
+    // the next answer is older (a slow request that finished late)
+    snapshot = progress({ indexed: 40, pending: 8, at: "2026-11-30T12:00:00.000Z" });
+    adminEvent();
+    await waitFor(() => expect(calls("getProgress")).toBeGreaterThanOrEqual(2));
+    expect(screen.getByText(/49 indexed · 1 waiting/)).toBeInTheDocument();
   });
 });
 
 describe("IndexProgress: leaving the page", () => {
   it("ends the subscription when the page is closed", async () => {
     const { unmount } = render(<IndexProgress />);
-    await live();
+    await subscribed();
+    await screen.findByText(/40 indexed/);
+    await waitFor(() => expect(bridge.realtime.subscribeGlobal).toHaveBeenCalled());
     unmount();
     await waitFor(() => expect(unsubscribe).toHaveBeenCalledTimes(1));
-  });
-
-  it("does not subscribe when the page was closed before the token arrived", async () => {
-    let release: (value: unknown) => void = () => undefined;
-    bridge.invoke.mockImplementation(async (name: string) => {
-      if (name === "getProgress") return snapshot;
-      return new Promise((resolve) => (release = resolve));
-    });
-    const { unmount } = render(<IndexProgress />);
-    await screen.findByText(/40 indexed/);
-    unmount();
-    await act(async () =>
-      release({ channel: "index-progress", token: "T", expiresAt: Date.now() + 600_000 }),
-    );
-    expect(bridge.realtime.subscribeGlobal).not.toHaveBeenCalled();
   });
 
   it("ends a subscription that finished connecting after the page was closed", async () => {
@@ -441,7 +413,7 @@ describe("IndexProgress: leaving the page", () => {
     );
     const { unmount } = render(<IndexProgress />);
     await screen.findByText(/40 indexed/);
-    await waitFor(() => expect(bridge.realtime.subscribeGlobal).toHaveBeenCalled());
+    await subscribed();
     unmount();
     await act(async () => finish({ unsubscribe }));
     expect(unsubscribe).toHaveBeenCalledTimes(1);

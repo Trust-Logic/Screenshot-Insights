@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { setDbResults } from "./helpers/db";
 
 const mocks = vi.hoisted(() => ({
@@ -6,16 +6,12 @@ const mocks = vi.hoisted(() => ({
   kvsSet: vi.fn(),
   kvsDelete: vi.fn(),
   publishGlobal: vi.fn(),
-  signRealtimeToken: vi.fn(),
 }));
 vi.mock("../src/db", async () => ({ forgeSQL: (await import("./helpers/db")).forgeSQL }));
 vi.mock("@forge/kvs", () => ({
   kvs: { get: mocks.kvsGet, set: mocks.kvsSet, delete: mocks.kvsDelete },
 }));
-vi.mock("@forge/realtime", () => ({
-  publishGlobal: mocks.publishGlobal,
-  signRealtimeToken: mocks.signRealtimeToken,
-}));
+vi.mock("@forge/realtime", () => ({ publishGlobal: mocks.publishGlobal }));
 vi.mock("../src/settings", () => ({
   getWindowCutoff: async () => new Date("2026-08-30T00:00:00Z"),
 }));
@@ -26,14 +22,13 @@ import {
   getProgress,
   publishProgress,
   recordError,
-  signSubscribeToken,
 } from "../src/progress";
 
 // the three counts are read in this order: indexed, pending, failed
 const counts = (indexed: number, pending: number, failed: number) =>
   setDbResults([{ count: indexed }], [{ count: pending }], [{ count: failed }]);
 
-// the KVS holds the heartbeat of the batch chain and the last error of each job
+// the KVS holds the running scan, the heartbeat of the batch chain and the last error of each job
 const kvsValues = (values: Record<string, unknown>) =>
   mocks.kvsGet.mockImplementation(async (key: string) => values[key]);
 
@@ -42,7 +37,6 @@ beforeEach(() => {
   mocks.kvsSet.mockReset().mockResolvedValue(undefined);
   mocks.kvsDelete.mockReset().mockResolvedValue(undefined);
   mocks.publishGlobal.mockReset().mockResolvedValue({ eventId: "1" });
-  mocks.signRealtimeToken.mockReset().mockResolvedValue({ token: "TOKEN", expiresAt: 123 });
 });
 
 describe("getProgress", () => {
@@ -81,9 +75,22 @@ describe("getProgress", () => {
     expect((await getProgress()).status).toBe("idle");
   });
 
-  it("uses the status it is given", async () => {
+  it("is scanning while a scan is running", async () => {
+    counts(10, 3, 0);
+    kvsValues({ index_scan: Date.now() - 1000 });
+    expect((await getProgress()).status).toBe("scanning");
+  });
+
+  it("is scanning before it is indexing: the scan comes first", async () => {
+    counts(10, 3, 0);
+    kvsValues({ index_scan: Date.now() - 1000, index_batch_chain: Date.now() - 1000 });
+    expect((await getProgress()).status).toBe("scanning");
+  });
+
+  it("ignores a scan that stopped reporting", async () => {
     counts(10, 0, 0);
-    expect((await getProgress("scanning")).status).toBe("scanning");
+    kvsValues({ index_scan: Date.now() - 60 * 60 * 1000 });
+    expect((await getProgress()).status).toBe("idle");
   });
 
   it("counts zero when a table is empty", async () => {
@@ -203,7 +210,6 @@ describe("recordError and clearError", () => {
   beforeEach(() => {
     vi.spyOn(console, "error").mockImplementation(() => undefined);
     vi.spyOn(console, "warn").mockImplementation(() => undefined);
-    counts(1, 0, 0);
   });
 
   it("stores only that an SQL query failed, never the SQL, but logs everything", async () => {
@@ -268,133 +274,53 @@ describe("recordError and clearError", () => {
 });
 
 describe("publishProgress", () => {
-  it("publishes the snapshot on the signed channel with a publish-only token", async () => {
-    counts(5, 1, 0);
-    await publishProgress("indexing");
-    expect(mocks.signRealtimeToken).toHaveBeenCalledWith("index-progress", expect.anything(), [
-      "publish",
-    ]);
-    const [channel, payload, options] = mocks.publishGlobal.mock.calls[0];
-    expect(channel).toBe("index-progress");
-    expect(payload).toMatchObject({
-      indexed: 5,
-      pending: 1,
-      failed: 0,
-      status: "indexing",
-      lastError: null,
-    });
-    expect(options).toEqual({ token: "TOKEN" });
+  beforeEach(() => {
+    vi.spyOn(console, "log").mockImplementation(() => undefined);
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
   });
 
-  it("publishes without a token when none could be signed, and logs why as JSON", async () => {
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
-    counts(5, 1, 0);
-    mocks.signRealtimeToken.mockResolvedValue({ token: null, errors: [{ message: "x" }] });
+  it("only tells the admin page that something changed: no data, no token", async () => {
     await publishProgress();
-    expect(mocks.publishGlobal.mock.calls[0][2]).toEqual({});
-    expect(warn).toHaveBeenCalledWith("Could not sign the publish token:", '[{"message":"x"}]');
+    expect(mocks.publishGlobal).toHaveBeenCalledOnce();
+    expect(mocks.publishGlobal.mock.calls[0]).toEqual(["index-progress", { type: "admin" }]);
   });
 
-  it("logs that the event was published, with its id", async () => {
-    const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
-    counts(5, 1, 0);
+  it("does not read the tables: the page asks for the state itself", async () => {
+    await publishProgress();
+    expect(mocks.kvsGet).not.toHaveBeenCalled();
+  });
+
+  it("logs that the page was notified, with the event id", async () => {
     mocks.publishGlobal.mockResolvedValue({ eventId: "evt-1" });
-    await publishProgress("indexing");
-    expect(log).toHaveBeenCalledWith(
-      "Published the progress (indexing, event evt-1, context token: no)",
-    );
+    await publishProgress();
+    expect(console.log).toHaveBeenCalledWith("Notified the admin page (event evt-1)");
   });
 
-  it("warns when Forge accepts the event but gives it no id: it was probably not delivered", async () => {
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
-    const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
-    counts(5, 1, 0);
+  it("warns when Forge accepts the event but gives it no id", async () => {
     mocks.publishGlobal.mockResolvedValue({ eventId: null, eventTimestamp: null });
-    await publishProgress("scanning");
-    expect(warn).toHaveBeenCalledWith(
-      "The progress was accepted without an event id, so it was probably not delivered (scanning, context token: no, timestamp none)",
+    await publishProgress();
+    expect(console.warn).toHaveBeenCalledWith(
+      "The admin page notification was accepted without an event id",
     );
-    expect(log).not.toHaveBeenCalled();
-  });
-
-  describe("the realtime context token of the invocation", () => {
-    const runtime = globalThis as { __forge_runtime__?: unknown };
-    afterEach(() => {
-      delete runtime.__forge_runtime__;
-    });
-
-    it("is reported when Forge gave one", async () => {
-      const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
-      runtime.__forge_runtime__ = { realtime: { contextToken: "CTX" } };
-      counts(5, 1, 0);
-      mocks.publishGlobal.mockResolvedValue({ eventId: "evt-2" });
-      await publishProgress("idle");
-      expect(log).toHaveBeenCalledWith(
-        "Published the progress (idle, event evt-2, context token: yes)",
-      );
-    });
-
-    it("is reported as missing when the invocation has none", async () => {
-      const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
-      runtime.__forge_runtime__ = { realtime: {} };
-      counts(5, 1, 0);
-      mocks.publishGlobal.mockResolvedValue({ eventId: "evt-3" });
-      await publishProgress("idle");
-      expect(log).toHaveBeenCalledWith(
-        "Published the progress (idle, event evt-3, context token: no)",
-      );
-    });
-
-    it("is part of the log line when Forge refuses the event", async () => {
-      const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
-      runtime.__forge_runtime__ = { realtime: { contextToken: "CTX" } };
-      counts(5, 1, 0);
-      mocks.publishGlobal.mockResolvedValue({ errors: [{ message: "Unauthorized" }] });
-      await publishProgress();
-      expect(warn).toHaveBeenCalledWith(
-        "Could not publish the progress:",
-        '[{"message":"Unauthorized"}]',
-        "context token: yes",
-      );
-    });
+    expect(console.log).not.toHaveBeenCalled();
   });
 
   it("logs the reason as JSON when Forge refuses the event", async () => {
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
-    const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
-    counts(5, 1, 0);
     mocks.publishGlobal.mockResolvedValue({ errors: [{ message: "Unauthorized", status: 401 }] });
     await publishProgress();
-    expect(warn).toHaveBeenCalledWith(
-      "Could not publish the progress:",
+    expect(console.warn).toHaveBeenCalledWith(
+      "Could not notify the admin page:",
       '[{"message":"Unauthorized","status":401}]',
-      "context token: no",
     );
-    expect(log).not.toHaveBeenCalled();
+    expect(console.log).not.toHaveBeenCalled();
   });
 
   it("never throws, whatever fails", async () => {
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
-    setDbResults(new Error("db down"));
+    mocks.publishGlobal.mockRejectedValue(new Error("network down"));
     await expect(publishProgress()).resolves.toBeUndefined();
-    counts(1, 0, 0);
-    mocks.publishGlobal.mockResolvedValue({ errors: ["RATE_LIMIT_EXCEEDED"] });
-    await expect(publishProgress()).resolves.toBeUndefined();
-    expect(warn).toHaveBeenCalledTimes(2);
-  });
-});
-
-describe("signSubscribeToken", () => {
-  it("returns a subscribe-only token for the channel", async () => {
-    const result = await signSubscribeToken();
-    expect(result).toEqual({ channel: "index-progress", token: "TOKEN", expiresAt: 123 });
-    expect(mocks.signRealtimeToken).toHaveBeenCalledWith("index-progress", expect.anything(), [
-      "subscribe",
-    ]);
-  });
-
-  it("throws when no token can be signed", async () => {
-    mocks.signRealtimeToken.mockResolvedValue({ token: null, errors: [{ message: "denied" }] });
-    await expect(signSubscribeToken()).rejects.toThrow("Could not create a realtime token");
+    expect(console.warn).toHaveBeenCalledWith(
+      "Could not notify the admin page:",
+      expect.any(Error),
+    );
   });
 });

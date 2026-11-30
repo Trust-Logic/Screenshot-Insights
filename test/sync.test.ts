@@ -32,6 +32,7 @@ vi.mock("../src/jira", async (importActual) => ({
 }));
 vi.mock("../src/progress", () => ({
   CHAIN_KEY: "index_batch_chain",
+  SCAN_KEY: "index_scan",
   CHAIN_STALE_MS: 10 * 60 * 1000,
   MAX_ATTEMPTS: 3,
   publishProgress: mocks.publishProgress,
@@ -157,11 +158,32 @@ describe("discover", () => {
     expect(pushesTo("index-batch-queue")).toEqual([]);
   });
 
-  it("publishes the progress when it starts and when it ends", async () => {
+  it("tells the admin page when it starts and when it ends", async () => {
     mocks.search.mockResolvedValue({ issues: [] });
     setDbResults([{ count: 0 }]);
     await discover();
-    expect(mocks.publishProgress.mock.calls).toEqual([["scanning"], [undefined]]);
+    expect(mocks.publishProgress).toHaveBeenCalledTimes(2);
+  });
+
+  it("marks the scan as running from the start to the end, so the page can show it", async () => {
+    mocks.search.mockResolvedValue({ issues: [] });
+    setDbResults([{ count: 0 }]);
+    const order: string[] = [];
+    mocks.kvsSet.mockImplementation(async (key: string) => void order.push(`set ${key}`));
+    mocks.kvsDelete.mockImplementation(async (key: string) => void order.push(`delete ${key}`));
+    mocks.publishProgress.mockImplementation(async () => void order.push("publish"));
+    await discover();
+    expect(order[0]).toBe("set index_scan");
+    expect(order[1]).toBe("publish");
+    // the mark is gone before the last notification, so the page reads "not scanning" from it
+    expect(order.slice(-2)).toEqual(["delete index_scan", "publish"]);
+  });
+
+  it("keeps the scan mark while the scan goes on in the next run", async () => {
+    mocks.search.mockResolvedValue({ issues: [], nextPageToken: "NEXT" });
+    setDbResults([{ count: 0 }]);
+    await discover();
+    expect(mocks.kvsDelete).not.toHaveBeenCalledWith("index_scan");
   });
 });
 
@@ -172,6 +194,12 @@ describe("discover: failures", () => {
     await expect(discover()).rejects.toBe(failure);
     expect(mocks.recordError).toHaveBeenCalledWith("scan", failure);
     expect(mocks.clearError).not.toHaveBeenCalled();
+  });
+
+  it("takes the scan mark away when the scan failed: nothing is running any more", async () => {
+    mocks.search.mockRejectedValue(new Error("Failed to search issues: 400"));
+    await expect(discover()).rejects.toThrow();
+    expect(mocks.kvsDelete).toHaveBeenCalledWith("index_scan");
   });
 
   it("records a database failure too", async () => {
@@ -277,7 +305,7 @@ describe("indexBatch", () => {
       },
     ]);
     expect(mocks.kvsDelete).not.toHaveBeenCalled();
-    expect(mocks.publishProgress).toHaveBeenCalledWith("indexing");
+    expect(mocks.publishProgress).toHaveBeenCalled();
   });
 
   it("does not delete or update anything when nothing was done or failed", async () => {
@@ -293,7 +321,7 @@ describe("indexBatch", () => {
     await indexBatch();
     expect(pushesTo("index-batch-queue")).toEqual([]);
     expect(mocks.kvsDelete).toHaveBeenCalledWith("index_batch_chain");
-    expect(mocks.publishProgress).toHaveBeenCalledWith("idle");
+    expect(mocks.publishProgress).toHaveBeenCalled();
   });
 
   it("ends the chain without indexing when there are no tasks", async () => {

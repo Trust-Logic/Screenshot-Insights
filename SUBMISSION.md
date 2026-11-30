@@ -63,7 +63,7 @@ Screenshot Insights is built entirely on **Atlassian Forge** and integrates deep
 | `trigger` (`avi:jira:created:issue`, `avi:jira:updated:issue`)  | Detects new or changed issues and enqueues them for indexing                                                   |
 | `trigger` (`avi:forge:installed:app`, `avi:forge:upgraded:app`) | Runs the SQL schema migration on install and upgrade                                                           |
 | `scheduledTrigger` (hourly)                                     | Starts the catch-up scan: finds screenshots that are not indexed and indexes them in batches of 10, 30 s apart |
-| `@forge/realtime` (signed channel)                              | Live indexing progress on the admin page; only Jira administrators get a subscribe token                       |
+| `@forge/realtime`                                               | Tells the admin page that the indexing state changed; the page then asks for it (administrators only)          |
 | Forge Events / Queues (`@forge/events`, `consumer`)             | Background indexing with a 300 s timeout: OCR and embeddings run outside the request path                      |
 | Forge SQL (`sql`, TiDB `VECTOR`)                                | Stores OCR text and 384-dimension embeddings and runs `VEC_COSINE_DISTANCE` similarity search                  |
 | Forge Resolvers and Bridge (`@forge/resolver`, `@forge/bridge`) | Connect the UI to the backend functions (`findSimilar`, `scanIssue`, `linkIssue`, `searchText`, `searchImage`) |

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2025-2026 Vasyl Zakharchenko
 // SPDX-License-Identifier: MIT
 
-import { publishGlobal, signRealtimeToken } from "@forge/realtime";
+import { publishGlobal } from "@forge/realtime";
 import { kvs } from "@forge/kvs";
 import { gte, lt, sql } from "drizzle-orm";
 import { forgeSQL } from "./db";
@@ -10,20 +10,22 @@ import { getWindowCutoff } from "./settings";
 
 /** A task that failed this many times is not retried (the row stays, so it is not re-added). */
 export const MAX_ATTEMPTS = 3;
+/** KVS key of the running scan (a timestamp, removed when the scan has finished). */
+export const SCAN_KEY = "index_scan";
 /** KVS key of the heartbeat of the running batch chain (a timestamp). */
 export const CHAIN_KEY = "index_batch_chain";
-/** A batch chain that has not reported for this long is considered dead. */
+/** A scan or a batch chain that has not reported for this long is considered dead. */
 export const CHAIN_STALE_MS = 10 * 60 * 1000;
 
 /**
- * Realtime channel of the admin page. It is a *signed* channel: nobody can subscribe without a
- * token, and tokens are only issued to Jira administrators (`getRealtimeToken` in index.ts). The
- * events hold counts only, never issue keys, file names or text.
+ * Realtime channel of the admin page. The event is only `{ type: "admin" }`: a signal that the
+ * state changed, with no data in it. The page answers it by asking the `getProgress` resolver,
+ * which is for Jira administrators only, so it does not matter who else receives the event.
  */
 const PROGRESS_CHANNEL = "index-progress";
 
 /** `stalled`: tasks are waiting but no batch has reported for a while (it stopped or failed). */
-export type ProgressStatus = "scanning" | "indexing" | "idle" | "stalled";
+type ProgressStatus = "scanning" | "indexing" | "idle" | "stalled";
 
 /** Which background job failed: the scan that finds screenshots, or a batch that indexes them. */
 export type JobName = "scan" | "batch";
@@ -114,9 +116,9 @@ const count = async (query: Promise<{ count: number }[]>): Promise<number> =>
   Number((await query)[0]?.count ?? 0);
 
 /** The progress, read from the tables (the same snapshot is sent in every event). */
-export async function getProgress(status?: ProgressStatus): Promise<Progress> {
+export async function getProgress(): Promise<Progress> {
   const since = await getWindowCutoff();
-  const [indexed, pending, failed, last, lastError] = await Promise.all([
+  const [indexed, pending, failed, last, scan, lastError] = await Promise.all([
     count(
       forgeSQL
         .select({ count: sql<number>`count(*)` })
@@ -136,62 +138,39 @@ export async function getProgress(status?: ProgressStatus): Promise<Progress> {
         .where(gte(indexTask.attempts, MAX_ATTEMPTS)),
     ),
     kvs.get<number>(CHAIN_KEY),
+    kvs.get<number>(SCAN_KEY),
     readLastError(),
   ]);
-  const running = Number.isFinite(Number(last)) && Date.now() - Number(last) < CHAIN_STALE_MS;
+  const fresh = (stamp: unknown) =>
+    Number.isFinite(Number(stamp)) && Date.now() - Number(stamp) < CHAIN_STALE_MS;
+  const running = fresh(last);
   return {
     indexed,
     pending,
     failed,
-    status: status ?? (running ? "indexing" : pending > 0 ? "stalled" : "idle"),
+    status: fresh(scan) ? "scanning" : running ? "indexing" : pending > 0 ? "stalled" : "idle",
     lastError,
     at: new Date().toISOString(),
   };
 }
 
 /**
- * Whether Forge gave this invocation a realtime context token. Resolvers get one; a queue consumer
- * or a scheduled trigger may not, and publishing without it may be accepted but not delivered.
+ * Tells the admin page that the state changed (it then reads it with `getProgress`). Never throws:
+ * progress must not stop indexing.
  */
-const hasContextToken = (): boolean => {
+export async function publishProgress(): Promise<void> {
   try {
-    const runtime = (globalThis as { __forge_runtime__?: { realtime?: { contextToken?: string } } })
-      .__forge_runtime__;
-    return Boolean(runtime?.realtime?.contextToken);
-  } catch {
-    return false;
-  }
-};
-
-/** Sends the current progress to the admin page. Never throws: progress must not stop indexing. */
-export async function publishProgress(status?: ProgressStatus): Promise<void> {
-  try {
-    const progress = await getProgress(status);
-    const signed = await signRealtimeToken(PROGRESS_CHANNEL, { scope: "job" }, ["publish"]);
+    const result = await publishGlobal(PROGRESS_CHANNEL, { type: "admin" });
     // the errors are printed as JSON: a log shows nested objects as [Object]
-    if (!signed.token) {
-      console.warn("Could not sign the publish token:", JSON.stringify(signed.errors ?? []));
-    }
-    const result = await publishGlobal(
-      PROGRESS_CHANNEL,
-      { ...progress },
-      signed.token ? { token: signed.token } : {},
-    );
-    const context = `context token: ${hasContextToken() ? "yes" : "no"}`;
     if (result.errors) {
-      console.warn("Could not publish the progress:", JSON.stringify(result.errors), context);
+      console.warn("Could not notify the admin page:", JSON.stringify(result.errors));
     } else if (!result.eventId) {
-      // accepted, but Forge made no event out of it: nobody will receive it
-      console.warn(
-        `The progress was accepted without an event id, so it was probably not delivered (${progress.status}, ${context}, timestamp ${result.eventTimestamp ?? "none"})`,
-      );
+      console.warn("The admin page notification was accepted without an event id");
     } else {
-      console.log(
-        `Published the progress (${progress.status}, event ${result.eventId}, ${context})`,
-      );
+      console.log(`Notified the admin page (event ${result.eventId})`);
     }
   } catch (e) {
-    console.warn("Could not publish the progress:", e);
+    console.warn("Could not notify the admin page:", e);
   }
 }
 
@@ -218,21 +197,4 @@ export async function clearError(job: JobName): Promise<void> {
   } catch (e) {
     console.warn("Could not clear the error:", e);
   }
-}
-
-/** A short-lived token that lets one admin subscribe to the channel (subscribe only). */
-export async function signSubscribeToken(): Promise<{
-  channel: string;
-  token: string;
-  expiresAt: string | number;
-}> {
-  const { token, expiresAt, errors } = await signRealtimeToken(
-    PROGRESS_CHANNEL,
-    { scope: "admin" },
-    ["subscribe"],
-  );
-  if (!token) {
-    throw new Error(`Could not create a realtime token: ${JSON.stringify(errors ?? [])}`);
-  }
-  return { channel: PROGRESS_CHANNEL, token, expiresAt };
 }

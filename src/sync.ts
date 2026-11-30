@@ -21,6 +21,7 @@ import {
   MAX_ATTEMPTS,
   publishProgress,
   recordError,
+  SCAN_KEY,
 } from "./progress";
 import { createdSince, getWindowCutoff } from "./settings";
 
@@ -89,6 +90,11 @@ export async function discover(pageToken?: string): Promise<void> {
     await runDiscover(pageToken);
   } catch (e) {
     // the admin page shows it; rethrown so that Forge marks the run as failed
+    try {
+      await kvs.delete(SCAN_KEY);
+    } catch {
+      // the scan mark goes stale on its own
+    }
     await recordError("scan", e);
     throw e;
   }
@@ -96,7 +102,8 @@ export async function discover(pageToken?: string): Promise<void> {
 
 async function runDiscover(pageToken?: string): Promise<void> {
   const started = Date.now();
-  await publishProgress("scanning");
+  await kvs.set(SCAN_KEY, Date.now());
+  await publishProgress();
   const since = await getWindowCutoff();
   let token = pageToken;
   let marked = 0;
@@ -133,7 +140,9 @@ async function runDiscover(pageToken?: string): Promise<void> {
   }
   await startBatches();
   await clearError("scan");
-  await publishProgress(token ? "scanning" : undefined);
+  // a scan that goes on in the next run keeps its mark
+  if (!token) await kvs.delete(SCAN_KEY);
+  await publishProgress();
 }
 
 /** Starts the batch chain unless one is already running (it reports to KVS after every batch). */
@@ -205,9 +214,9 @@ async function runBatch(): Promise<void> {
   await clearError("batch");
   if ((await pendingCount()) > 0) {
     await pushBatch(BATCH_DELAY_SECONDS);
-    await publishProgress("indexing");
+    await publishProgress();
   } else {
     await kvs.delete(CHAIN_KEY);
-    await publishProgress("idle");
+    await publishProgress();
   }
 }
