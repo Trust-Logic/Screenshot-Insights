@@ -16,6 +16,7 @@ const mocks = vi.hoisted(() => ({
   indexBatch: vi.fn(),
   getProgress: vi.fn(),
   signSubscribeToken: vi.fn(),
+  describeError: vi.fn(),
   fetchAttachments: vi.fn(),
   fetchIssueSummary: vi.fn(),
 }));
@@ -54,6 +55,7 @@ vi.mock("../src/sync", () => ({
 vi.mock("../src/progress", () => ({
   getProgress: mocks.getProgress,
   signSubscribeToken: mocks.signSubscribeToken,
+  describeError: mocks.describeError,
 }));
 vi.mock("../src/jira", async (importActual) => ({
   ...(await importActual<typeof import("../src/jira")>()),
@@ -399,6 +401,19 @@ describe("triggers and consumers", () => {
     mocks.indexIssue.mockResolvedValue(2);
     await handlerIndexQueue({ body: { issueKey: "KEY-3" } });
     expect(mocks.indexIssue).toHaveBeenCalledWith("KEY-3");
+  });
+
+  it("logs what Forge SQL hides and rethrows when indexing an issue fails", async () => {
+    const failure = new Error("Unknown SQL execution error");
+    mocks.indexIssue.mockRejectedValue(failure);
+    mocks.describeError.mockReturnValue({
+      message: "short",
+      details: "SQL_EXECUTION_ERROR (debug)",
+    });
+    const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    await expect(handlerIndexQueue({ body: { issueKey: "KEY-3" } })).rejects.toBe(failure);
+    expect(mocks.describeError).toHaveBeenCalledWith(failure);
+    expect(log).toHaveBeenCalledWith("Could not index KEY-3: SQL_EXECUTION_ERROR (debug)");
   });
 
   it("ignores a queue message without an issue key", async () => {

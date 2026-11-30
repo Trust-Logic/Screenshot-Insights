@@ -4,6 +4,7 @@
 import { Queue } from "@forge/events";
 import { kvs } from "@forge/kvs";
 import { asc, desc, inArray, lt, sql } from "drizzle-orm";
+import { formatLimitOffset } from "forge-sql-orm";
 import { forgeSQL } from "./db";
 import { imageIndex, indexTask } from "./entities";
 import { indexFiles } from "./indexer";
@@ -13,7 +14,14 @@ import {
   pngAttachments,
   searchIssuesWithAttachments,
 } from "./jira";
-import { CHAIN_KEY, CHAIN_STALE_MS, MAX_ATTEMPTS, publishProgress } from "./progress";
+import {
+  CHAIN_KEY,
+  CHAIN_STALE_MS,
+  clearError,
+  MAX_ATTEMPTS,
+  publishProgress,
+  recordError,
+} from "./progress";
 import { createdSince, getWindowCutoff } from "./settings";
 
 // Hourly scan -> discover queue (finds the images that are not indexed and marks them as tasks)
@@ -77,6 +85,16 @@ async function unindexed(attachments: { issueKey: string; file: JiraAttachment }
  * starts the batch indexing. Continues itself through the queue when a run is not enough.
  */
 export async function discover(pageToken?: string): Promise<void> {
+  try {
+    await runDiscover(pageToken);
+  } catch (e) {
+    // the admin page shows it; rethrown so that Forge marks the run as failed
+    await recordError("scan", e);
+    throw e;
+  }
+}
+
+async function runDiscover(pageToken?: string): Promise<void> {
   const started = Date.now();
   await publishProgress("scanning");
   const since = await getWindowCutoff();
@@ -114,6 +132,7 @@ export async function discover(pageToken?: string): Promise<void> {
     await discoverQueue().push({ body: { pageToken: token } });
   }
   await startBatches();
+  await clearError("scan");
   await publishProgress(token ? "scanning" : undefined);
 }
 
@@ -139,6 +158,15 @@ const pushBatch = (delayInSeconds: number) =>
  * the next batch after BATCH_DELAY_SECONDS.
  */
 export async function indexBatch(): Promise<void> {
+  try {
+    await runBatch();
+  } catch (e) {
+    await recordError("batch", e);
+    throw e;
+  }
+}
+
+async function runBatch(): Promise<void> {
   await kvs.set(CHAIN_KEY, Date.now());
   const tasks = await forgeSQL
     .select({
@@ -150,7 +178,7 @@ export async function indexBatch(): Promise<void> {
     .from(indexTask)
     .where(lt(indexTask.attempts, MAX_ATTEMPTS))
     .orderBy(desc(indexTask.createdAt), asc(indexTask.attachmentId))
-    .limit(BATCH_SIZE);
+    .limit(formatLimitOffset(BATCH_SIZE));
 
   if (tasks.length > 0) {
     const { done, failed } = await indexFiles(
@@ -174,6 +202,7 @@ export async function indexBatch(): Promise<void> {
     console.log(`Indexed ${done.length}, failed ${failed.length} of ${tasks.length} task(s)`);
   }
 
+  await clearError("batch");
   if ((await pendingCount()) > 0) {
     await pushBatch(BATCH_DELAY_SECONDS);
     await publishProgress("indexing");

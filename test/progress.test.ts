@@ -3,11 +3,15 @@ import { setDbResults } from "./helpers/db";
 
 const mocks = vi.hoisted(() => ({
   kvsGet: vi.fn(),
+  kvsSet: vi.fn(),
+  kvsDelete: vi.fn(),
   publishGlobal: vi.fn(),
   signRealtimeToken: vi.fn(),
 }));
 vi.mock("../src/db", async () => ({ forgeSQL: (await import("./helpers/db")).forgeSQL }));
-vi.mock("@forge/kvs", () => ({ kvs: { get: mocks.kvsGet } }));
+vi.mock("@forge/kvs", () => ({
+  kvs: { get: mocks.kvsGet, set: mocks.kvsSet, delete: mocks.kvsDelete },
+}));
 vi.mock("@forge/realtime", () => ({
   publishGlobal: mocks.publishGlobal,
   signRealtimeToken: mocks.signRealtimeToken,
@@ -16,14 +20,27 @@ vi.mock("../src/settings", () => ({
   getWindowCutoff: async () => new Date("2026-08-30T00:00:00Z"),
 }));
 
-import { getProgress, publishProgress, signSubscribeToken } from "../src/progress";
+import {
+  clearError,
+  describeError,
+  getProgress,
+  publishProgress,
+  recordError,
+  signSubscribeToken,
+} from "../src/progress";
 
 // the three counts are read in this order: indexed, pending, failed
 const counts = (indexed: number, pending: number, failed: number) =>
   setDbResults([{ count: indexed }], [{ count: pending }], [{ count: failed }]);
 
+// the KVS holds the heartbeat of the batch chain and the last error of each job
+const kvsValues = (values: Record<string, unknown>) =>
+  mocks.kvsGet.mockImplementation(async (key: string) => values[key]);
+
 beforeEach(() => {
   mocks.kvsGet.mockReset().mockResolvedValue(undefined);
+  mocks.kvsSet.mockReset().mockResolvedValue(undefined);
+  mocks.kvsDelete.mockReset().mockResolvedValue(undefined);
   mocks.publishGlobal.mockReset().mockResolvedValue({ eventId: "1" });
   mocks.signRealtimeToken.mockReset().mockResolvedValue({ token: "TOKEN", expiresAt: 123 });
 });
@@ -41,20 +58,26 @@ describe("getProgress", () => {
     expect((await getProgress()).status).toBe("idle");
   });
 
-  it("is indexing while tasks are waiting", async () => {
+  it("is stalled when tasks are waiting but no batch is running", async () => {
     counts(10, 3, 0);
-    expect((await getProgress()).status).toBe("indexing");
+    expect((await getProgress()).status).toBe("stalled");
+  });
+
+  it("is stalled when the batch chain stopped reporting", async () => {
+    counts(10, 3, 0);
+    kvsValues({ index_batch_chain: Date.now() - 60 * 60 * 1000 });
+    expect((await getProgress()).status).toBe("stalled");
   });
 
   it("is indexing while a batch chain reports to KVS", async () => {
     counts(10, 0, 0);
-    mocks.kvsGet.mockResolvedValue(Date.now() - 1000);
+    kvsValues({ index_batch_chain: Date.now() - 1000 });
     expect((await getProgress()).status).toBe("indexing");
   });
 
   it("ignores a stale batch chain", async () => {
     counts(10, 0, 0);
-    mocks.kvsGet.mockResolvedValue(Date.now() - 60 * 60 * 1000);
+    kvsValues({ index_batch_chain: Date.now() - 60 * 60 * 1000 });
     expect((await getProgress()).status).toBe("idle");
   });
 
@@ -69,6 +92,181 @@ describe("getProgress", () => {
   });
 });
 
+describe("getProgress: the last error", () => {
+  const failure = (job: string, at: string, message = "boom") => ({ job, at, message });
+
+  it("has none when no job failed", async () => {
+    counts(1, 0, 0);
+    expect((await getProgress()).lastError).toBeNull();
+  });
+
+  it("returns the error of a failed job", async () => {
+    counts(1, 0, 0);
+    kvsValues({ index_last_error_batch: failure("batch", "2026-11-30T19:37:48.000Z") });
+    expect((await getProgress()).lastError).toEqual(failure("batch", "2026-11-30T19:37:48.000Z"));
+  });
+
+  it("returns the newest when both jobs failed", async () => {
+    counts(1, 0, 0);
+    kvsValues({
+      index_last_error_scan: failure("scan", "2026-11-30T20:00:00.000Z", "scan failed"),
+      index_last_error_batch: failure("batch", "2026-11-30T19:00:00.000Z", "batch failed"),
+    });
+    expect((await getProgress()).lastError?.message).toBe("scan failed");
+  });
+
+  it("ignores a stored value that is not an error", async () => {
+    counts(1, 0, 0);
+    kvsValues({ index_last_error_scan: 12345, index_last_error_batch: { nothing: true } });
+    expect((await getProgress()).lastError).toBeNull();
+  });
+});
+
+describe("describeError", () => {
+  // what Forge SQL throws: the reason is only in cause.context.debug
+  const forgeSqlError = () =>
+    Object.assign(new Error("Failed query: select ... limit ?"), {
+      query: "select `attachment_id` from `index_task` limit ?",
+      cause: Object.assign(new Error("Unknown SQL execution error"), {
+        code: "SQL_EXECUTION_ERROR",
+        context: { debug: { sqlMessage: "You have an error in your SQL syntax near '?'" } },
+      }),
+    });
+
+  it("says only that an SQL query failed, with no SQL and no database answer, for the page", () => {
+    const { message } = describeError(forgeSqlError());
+    expect(message).toBe("An SQL query failed");
+    for (const hidden of [
+      "index_task",
+      "select",
+      "limit",
+      "syntax",
+      "SQL_EXECUTION_ERROR",
+      "Unknown",
+    ]) {
+      expect(message).not.toContain(hidden);
+    }
+  });
+
+  it("keeps the code, the debug field and the query for the log", () => {
+    const { details } = describeError(forgeSqlError());
+    expect(details).toContain("SQL_EXECUTION_ERROR");
+    expect(details).toContain("Unknown SQL execution error");
+    expect(details).toContain("You have an error in your SQL syntax near '?'");
+    expect(details).toContain("query: select `attachment_id` from `index_task` limit ?");
+  });
+
+  it.each([
+    [
+      "a Drizzle error that carries the query",
+      Object.assign(new Error("boom"), { query: "select 1" }),
+    ],
+    ["a message that starts with 'Failed query:'", new Error("Failed query: select 1")],
+    [
+      "an error code that starts with SQL_",
+      Object.assign(new Error("x"), { code: "SQL_QUERY_TIMEOUT" }),
+    ],
+    [
+      "a cause with an SQL_ code",
+      Object.assign(new Error("x"), {
+        cause: Object.assign(new Error("y"), { code: "SQL_EXECUTION_ERROR" }),
+      }),
+    ],
+  ])("treats %s as an SQL failure", (_name, error) => {
+    expect(describeError(error).message).toBe("An SQL query failed");
+  });
+
+  it("does not hide a failure that has nothing to do with SQL", () => {
+    expect(describeError(new Error("Failed to search issues: 400")).message).toBe(
+      "Failed to search issues: 400",
+    );
+    expect(describeError(new Error("OCR worker crashed")).message).toBe("OCR worker crashed");
+  });
+
+  it("describes a plain error by its message", () => {
+    expect(describeError(new Error("network down"))).toEqual({
+      message: "network down",
+      details: "network down",
+    });
+  });
+
+  it("describes a value that is not an error", () => {
+    expect(describeError("odd").message).toBe("odd");
+  });
+
+  it("keeps the message short", () => {
+    expect(describeError(new Error("x".repeat(5000))).message).toHaveLength(600);
+  });
+});
+
+describe("recordError and clearError", () => {
+  beforeEach(() => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    counts(1, 0, 0);
+  });
+
+  it("stores only that an SQL query failed, never the SQL, but logs everything", async () => {
+    const sqlError = Object.assign(new Error("Failed query: select * from index_task limit ?"), {
+      query: "select * from index_task limit ?",
+      cause: Object.assign(new Error("Unknown SQL execution error"), {
+        code: "SQL_EXECUTION_ERROR",
+        context: { debug: { sqlMessage: "syntax error near '?'" } },
+      }),
+    });
+    await recordError("batch", sqlError);
+    expect(mocks.kvsSet).toHaveBeenCalledWith("index_last_error_batch", {
+      job: "batch",
+      at: expect.any(String),
+      message: "An SQL query failed",
+    });
+    const logged = String((console.error as ReturnType<typeof vi.fn>).mock.calls[0][0]);
+    expect(logged).toContain("select * from index_task limit ?");
+    expect(logged).toContain("syntax error near '?'");
+  });
+
+  it("stores the error with the job and the time, logs it and tells the admin page", async () => {
+    await recordError("scan", new Error("search failed"));
+    expect(mocks.kvsSet).toHaveBeenCalledWith("index_last_error_scan", {
+      job: "scan",
+      at: expect.any(String),
+      message: "search failed",
+    });
+    expect(console.error).toHaveBeenCalledWith(
+      expect.stringContaining("The scan failed: search failed"),
+    );
+    expect(mocks.publishGlobal).toHaveBeenCalledOnce();
+  });
+
+  it("ends the heartbeat of the batch chain when a batch failed: nothing is running any more", async () => {
+    await recordError("batch", new Error("db"));
+    expect(mocks.kvsSet).toHaveBeenCalledWith("index_last_error_batch", expect.anything());
+    expect(mocks.kvsDelete).toHaveBeenCalledWith("index_batch_chain");
+  });
+
+  it("keeps the heartbeat when only the scan failed", async () => {
+    await recordError("scan", new Error("search"));
+    expect(mocks.kvsDelete).not.toHaveBeenCalled();
+  });
+
+  it("publishes even when the error cannot be stored, and never throws", async () => {
+    mocks.kvsSet.mockRejectedValue(new Error("kvs down"));
+    await expect(recordError("batch", new Error("db"))).resolves.toBeUndefined();
+    expect(mocks.publishGlobal).toHaveBeenCalledOnce();
+  });
+
+  it("forgets the error of a job that succeeded", async () => {
+    await clearError("batch");
+    expect(mocks.kvsDelete).toHaveBeenCalledWith("index_last_error_batch");
+    expect(mocks.kvsDelete).not.toHaveBeenCalledWith("index_last_error_scan");
+  });
+
+  it("never throws when the error cannot be cleared", async () => {
+    mocks.kvsDelete.mockRejectedValue(new Error("kvs down"));
+    await expect(clearError("scan")).resolves.toBeUndefined();
+  });
+});
+
 describe("publishProgress", () => {
   it("publishes the snapshot on the signed channel with a publish-only token", async () => {
     counts(5, 1, 0);
@@ -78,7 +276,13 @@ describe("publishProgress", () => {
     ]);
     const [channel, payload, options] = mocks.publishGlobal.mock.calls[0];
     expect(channel).toBe("index-progress");
-    expect(payload).toMatchObject({ indexed: 5, pending: 1, failed: 0, status: "indexing" });
+    expect(payload).toMatchObject({
+      indexed: 5,
+      pending: 1,
+      failed: 0,
+      status: "indexing",
+      lastError: null,
+    });
     expect(options).toEqual({ token: "TOKEN" });
   });
 

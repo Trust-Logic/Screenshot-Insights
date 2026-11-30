@@ -174,6 +174,14 @@ The similarity logic is heuristic, not a calibrated classifier. Thresholds live 
 
 ### Indexing progress (admin page)
 
+**Errors are shown, not only logged.** The scan and the batches run in the background, so a failure used to be visible only in `forge logs`. Now `discover` and `indexBatch` catch an exception, store it in KVS (`index_last_error_scan` / `index_last_error_batch`: job, time, message), publish it in the progress event and rethrow it, so Forge still marks the run as failed. The page shows it in red as **Last error** until a later run of the same job succeeds. A failed batch also ends the chain's heartbeat, so the status turns to **Stalled** at once.
+
+**Stalled.** When tasks are waiting but no batch has reported for 10 minutes (it stopped or failed), the status is **Stalled** with a hint to press **Index now**, instead of a forever "Indexing".
+
+**No SQL on the page.** When the failure is a failed SQL query, the page shows only "An SQL query failed": neither the query nor the database's answer are stored in KVS or sent in the event. Other failures (a Jira search, OCR, ...) show their message.
+
+**Logs show the real reason.** Forge SQL errors only say "Unknown SQL execution error" and keep the cause in `cause.context.debug`, which a log prints as `[Object]`. `describeError` (`src/progress.ts`) adds the error code, the debug field and the query to the log (never to the page); it is used for the logs of the batches, the scan and the issue indexing.
+
 The **Index now** button starts the same scan as the hourly trigger (`startIndexing`, administrators only), so nobody has to wait for the next hour; the progress below then updates live.
 
 The admin page shows the progress of the catch-up job: **indexed** (screenshots of the window in `image_index`), **waiting** and **failed** (`index_task`), as a progress bar and a status (Scanning / Indexing / Up to date).

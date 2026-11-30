@@ -11,11 +11,19 @@ import { Inline, Stack } from "@atlaskit/primitives/compiled";
 import { call } from "./api";
 import { Muted, Note } from "./ui";
 
+interface LastError {
+  job: "scan" | "batch";
+  at: string;
+  message: string;
+}
+
 interface Progress {
   indexed: number;
   pending: number;
   failed: number;
-  status: "scanning" | "indexing" | "idle";
+  status: "scanning" | "indexing" | "idle" | "stalled";
+  /** The latest failure of a background job, until a later run succeeds. */
+  lastError?: LastError | null;
   at: string;
 }
 
@@ -36,12 +44,22 @@ const expiryMs = (expiresAt: string | number): number => {
   return value < 1e12 ? value * 1000 : value;
 };
 
-const STATUS: Record<Progress["status"], { label: string; appearance: "inprogress" | "success" }> =
-  {
-    scanning: { label: "Scanning issues", appearance: "inprogress" },
-    indexing: { label: "Indexing", appearance: "inprogress" },
-    idle: { label: "Up to date", appearance: "success" },
-  };
+const STATUS: Record<
+  Progress["status"],
+  { label: string; appearance: "inprogress" | "success" | "removed" }
+> = {
+  scanning: { label: "Scanning issues", appearance: "inprogress" },
+  indexing: { label: "Indexing", appearance: "inprogress" },
+  idle: { label: "Up to date", appearance: "success" },
+  stalled: { label: "Stalled", appearance: "removed" },
+};
+
+const JOB: Record<LastError["job"], string> = { scan: "The scan", batch: "An indexing batch" };
+
+const when = (iso: string): string => {
+  const date = new Date(iso);
+  return Number.isNaN(date.getTime()) ? iso : date.toLocaleString();
+};
 
 /** Progress of the catch-up job: the first snapshot from the tables, then live realtime events. */
 export const IndexProgress = () => {
@@ -155,6 +173,18 @@ export const IndexProgress = () => {
           {live ? "Live" : "Updating every 30 s"}
         </Lozenge>
       </Inline>
+      {progress.lastError && (
+        <Note tone="error" title="Last error">
+          {JOB[progress.lastError.job]} failed on {when(progress.lastError.at)}:{" "}
+          {progress.lastError.message}
+        </Note>
+      )}
+      {progress.status === "stalled" && (
+        <Note tone="warning" title="Indexing has stopped">
+          {progress.pending} screenshot(s) are waiting, but no indexing batch is running. Press
+          Index now to continue.
+        </Note>
+      )}
       <Inline space="space.100" alignBlock="center">
         <Button isLoading={starting} onClick={startNow}>
           Index now

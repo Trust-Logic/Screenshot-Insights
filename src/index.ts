@@ -20,7 +20,7 @@ import {
   createdSince,
   getWindowCutoff,
 } from "./settings";
-import { getProgress, signSubscribeToken } from "./progress";
+import { describeError, getProgress, signSubscribeToken } from "./progress";
 import { discover, indexBatch, startDiscovery } from "./sync";
 import { searchByImage, searchByText } from "./search";
 import { compareIndexed, cosine, IndexedText, StoredMatch } from "./textDiff";
@@ -284,7 +284,13 @@ export const handlerIssueEvent = async (event: { issue?: { key?: string } }): Pr
 export const handlerIndexQueue = async (event: { body: { issueKey?: string } }): Promise<void> => {
   const { issueKey } = event.body;
   if (issueKey) {
-    console.log(`Indexed ${await indexIssue(issueKey)} new image(s) of ${issueKey}`);
+    try {
+      console.log(`Indexed ${await indexIssue(issueKey)} new image(s) of ${issueKey}`);
+    } catch (e) {
+      // Forge SQL hides the reason in `debug`, which a plain log prints as [Object]
+      console.error(`Could not index ${issueKey}: ${describeError(e).details}`);
+      throw e;
+    }
   }
 };
 

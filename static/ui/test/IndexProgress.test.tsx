@@ -92,6 +92,87 @@ describe("IndexProgress: the first snapshot", () => {
   });
 });
 
+describe("IndexProgress: errors and a stalled job", () => {
+  const failure = (over: Record<string, unknown> = {}) => ({
+    job: "batch",
+    at: "2026-11-30T19:37:48.000Z",
+    message: "SQL_EXECUTION_ERROR: Unknown SQL execution error (syntax error near '?')",
+    ...over,
+  });
+
+  it("shows the last error of a background job in red, with the reason", async () => {
+    snapshot = progress({ lastError: failure() });
+    render(<IndexProgress />);
+    expect(await screen.findByText("Last error")).toBeInTheDocument();
+    expect(screen.getByText(/An indexing batch failed on/)).toBeInTheDocument();
+    expect(screen.getByText(/syntax error near '\?'/)).toBeInTheDocument();
+  });
+
+  it("names the scan when the scan failed", async () => {
+    snapshot = progress({
+      lastError: failure({ job: "scan", message: "Failed to search issues: 400" }),
+    });
+    render(<IndexProgress />);
+    expect(await screen.findByText(/The scan failed on/)).toBeInTheDocument();
+    expect(screen.getByText(/Failed to search issues: 400/)).toBeInTheDocument();
+  });
+
+  it("shows no error when none was recorded", async () => {
+    snapshot = progress({ lastError: null });
+    render(<IndexProgress />);
+    await screen.findByText(/40 indexed/);
+    expect(screen.queryByText("Last error")).not.toBeInTheDocument();
+  });
+
+  it("shows no error for a snapshot from an older version without the field", async () => {
+    render(<IndexProgress />);
+    await screen.findByText(/40 indexed/);
+    expect(screen.queryByText("Last error")).not.toBeInTheDocument();
+  });
+
+  it("shows an error that arrives as a live event, and removes it after the next success", async () => {
+    render(<IndexProgress />);
+    await live();
+    act(() => listener(progress({ status: "stalled", lastError: failure() })));
+    expect(await screen.findByText("Last error")).toBeInTheDocument();
+    act(() => listener(progress({ status: "indexing", lastError: null })));
+    await waitFor(() => expect(screen.queryByText("Last error")).not.toBeInTheDocument());
+  });
+
+  it("keeps an unreadable time as it is", async () => {
+    snapshot = progress({ lastError: failure({ at: "yesterday" }) });
+    render(<IndexProgress />);
+    expect(await screen.findByText(/failed on yesterday:/)).toBeInTheDocument();
+  });
+
+  it("says the indexing has stopped, and what to do, instead of a forever 'Indexing'", async () => {
+    snapshot = progress({ status: "stalled", pending: 5 });
+    render(<IndexProgress />);
+    expect(await screen.findByText("Stalled")).toBeInTheDocument();
+    expect(screen.getByText("Indexing has stopped")).toBeInTheDocument();
+    expect(
+      screen.getByText(/5 screenshot\(s\) are waiting, but no indexing batch is running/),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/Press Index now to continue/)).toBeInTheDocument();
+    expect(screen.queryByText("Indexing")).not.toBeInTheDocument();
+  });
+
+  it("does not warn about a stop while the job is running", async () => {
+    render(<IndexProgress />);
+    await screen.findByText(/40 indexed/);
+    expect(screen.queryByText("Indexing has stopped")).not.toBeInTheDocument();
+  });
+
+  it("goes back to normal when a live event says it is indexing again", async () => {
+    snapshot = progress({ status: "stalled" });
+    render(<IndexProgress />);
+    await screen.findByText("Indexing has stopped");
+    act(() => listener(progress({ status: "indexing" })));
+    await waitFor(() => expect(screen.queryByText("Indexing has stopped")).not.toBeInTheDocument());
+    expect(screen.getByText("Indexing")).toBeInTheDocument();
+  });
+});
+
 describe("IndexProgress: Index now", () => {
   it("starts the scan at once and says so", async () => {
     const user = userEvent.setup();

@@ -9,6 +9,8 @@ const mocks = vi.hoisted(() => ({
   indexFiles: vi.fn(),
   search: vi.fn(),
   publishProgress: vi.fn(),
+  recordError: vi.fn(),
+  clearError: vi.fn(),
 }));
 vi.mock("../src/db", async () => ({ forgeSQL: (await import("./helpers/db")).forgeSQL }));
 vi.mock("@forge/events", () => ({
@@ -33,6 +35,8 @@ vi.mock("../src/progress", () => ({
   CHAIN_STALE_MS: 10 * 60 * 1000,
   MAX_ATTEMPTS: 3,
   publishProgress: mocks.publishProgress,
+  recordError: mocks.recordError,
+  clearError: mocks.clearError,
 }));
 vi.mock("../src/settings", async (importActual) => ({
   ...(await importActual<typeof import("../src/settings")>()),
@@ -59,6 +63,8 @@ beforeEach(() => {
   mocks.indexFiles.mockReset();
   mocks.search.mockReset();
   mocks.publishProgress.mockReset();
+  mocks.recordError.mockReset();
+  mocks.clearError.mockReset();
   setDbResults();
   vi.spyOn(console, "log").mockImplementation(() => undefined);
 });
@@ -159,12 +165,84 @@ describe("discover", () => {
   });
 });
 
+describe("discover: failures", () => {
+  it("records the failure for the admin page and rethrows it, so Forge marks the run as failed", async () => {
+    const failure = new Error("Failed to search issues: 400");
+    mocks.search.mockRejectedValue(failure);
+    await expect(discover()).rejects.toBe(failure);
+    expect(mocks.recordError).toHaveBeenCalledWith("scan", failure);
+    expect(mocks.clearError).not.toHaveBeenCalled();
+  });
+
+  it("records a database failure too", async () => {
+    mocks.search.mockResolvedValue({ issues: [{ key: "KEY-1", attachments: [png("a")] }] });
+    const failure = new Error("db down");
+    setDbResults(failure);
+    await expect(discover()).rejects.toBe(failure);
+    expect(mocks.recordError).toHaveBeenCalledWith("scan", failure);
+  });
+
+  it("forgets an earlier scan error once a scan succeeds, before it publishes the progress", async () => {
+    mocks.search.mockResolvedValue({ issues: [] });
+    setDbResults([{ count: 0 }]);
+    const order: string[] = [];
+    mocks.clearError.mockImplementation(async () => void order.push("clear"));
+    mocks.publishProgress.mockImplementation(async () => void order.push("publish"));
+    await discover();
+    expect(mocks.clearError).toHaveBeenCalledWith("scan");
+    expect(order.slice(-2)).toEqual(["clear", "publish"]);
+    expect(mocks.recordError).not.toHaveBeenCalled();
+  });
+});
+
+describe("indexBatch: failures", () => {
+  it("records the failure and rethrows it when the tasks cannot be read", async () => {
+    const failure = new Error("Unknown SQL execution error");
+    setDbResults(failure);
+    await expect(indexBatch()).rejects.toBe(failure);
+    expect(mocks.recordError).toHaveBeenCalledWith("batch", failure);
+    expect(pushesTo("index-batch-queue")).toEqual([]);
+  });
+
+  it("records the failure when indexing throws", async () => {
+    const failure = new Error("worker crashed");
+    mocks.indexFiles.mockRejectedValue(failure);
+    setDbResults([
+      { attachmentId: "a", issueKey: "KEY-1", filename: "a.png", createdAt: new Date() },
+    ]);
+    await expect(indexBatch()).rejects.toBe(failure);
+    expect(mocks.recordError).toHaveBeenCalledWith("batch", failure);
+  });
+
+  it("forgets an earlier batch error once a batch succeeds", async () => {
+    mocks.indexFiles.mockResolvedValue({ done: ["a"], failed: [] });
+    setDbResults(
+      [{ attachmentId: "a", issueKey: "KEY-1", filename: "a.png", createdAt: new Date() }],
+      [],
+      [{ count: 0 }],
+    );
+    await indexBatch();
+    expect(mocks.clearError).toHaveBeenCalledWith("batch");
+    expect(mocks.recordError).not.toHaveBeenCalled();
+  });
+});
+
 describe("indexBatch", () => {
   const task = (id: string) => ({
     attachmentId: id,
     issueKey: "KEY-1",
     filename: `${id}.png`,
     createdAt: new Date("2026-10-01T00:00:00Z"),
+  });
+
+  it("writes the batch size into the SQL: Forge SQL does not accept a bound LIMIT", async () => {
+    mocks.indexFiles.mockResolvedValue({ done: [], failed: [] });
+    setDbResults([], [{ count: 0 }]);
+    await indexBatch();
+    const [limit] = stepArgs(recordedQueries()[0], "limit")!;
+    // formatLimitOffset gives a raw SQL fragment, a plain number would become `limit ?`
+    expect(typeof limit).not.toBe("number");
+    expect(JSON.stringify(limit)).toContain("10");
   });
 
   it("indexes the next 10 tasks, newest first", async () => {
