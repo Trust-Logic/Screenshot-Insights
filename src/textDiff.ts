@@ -110,6 +110,18 @@ function containment(a: string[], b: string[]): number {
   return common / small.size;
 }
 
+/** "similar" alone is noisy (same app, same menu): it counts only with a close embedding. */
+const MIN_SIMILAR = 0.85;
+
+/**
+ * Whether a match is worth showing in the panel: a strong match, or the same error text. The
+ * panel and the notification of the panels of the related issues use this one rule.
+ */
+export const isRelevantMatch = (match: StoredMatch): boolean =>
+  match.verdict === "same" ||
+  match.sameError ||
+  (match.verdict === "similar" && match.semanticSimilarity >= MIN_SIMILAR);
+
 /** Compares two indexed images from their stored OCR tokens and embedding similarity. */
 export function compareIndexed(
   a: IndexedText,

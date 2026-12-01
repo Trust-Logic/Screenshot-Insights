@@ -1,10 +1,10 @@
 // SPDX-FileCopyrightText: 2025-2026 Vasyl Zakharchenko
 // SPDX-License-Identifier: MIT
 
-import { asc, eq, inArray, ne, sql } from "drizzle-orm";
-import { formatLimitOffset, vecCosineDistance } from "forge-sql-orm";
+import { eq, inArray } from "drizzle-orm";
 import { forgeSQL } from "./db";
 import { imageChunk, imageIndex } from "./entities";
+import { nearestChunks, nearestImages } from "./vectorSearch";
 
 /** Nearest chunk rows taken per query vector; an image contributes up to 5 query vectors. */
 const CHUNK_HITS = 25;
@@ -22,8 +22,6 @@ export interface Candidate {
   chunkSimilarity: number;
 }
 
-const distanceAlias = sql.raw("distance");
-
 /**
  * Images of other issues that may show the same screen or a part of it. Every chunk of the image
  * (whole text, then its quarters) is searched among the chunks of the other images, so a small
@@ -37,6 +35,8 @@ export async function findCandidates(
     vectors?: number[][];
   },
   excludeIssueKey: string,
+  /** Only images created on or after this date are searched. */
+  since: Date,
 ): Promise<Candidate[]> {
   const own = image.attachmentId
     ? await forgeSQL
@@ -53,24 +53,14 @@ export async function findCandidates(
 
   await Promise.all([
     ...queries.map(async (vector) => {
-      const distance = sql<number>`${vecCosineDistance(imageChunk.embedding, vector)} as \`${distanceAlias}\``;
-      const rows = await forgeSQL
-        .select({ attachmentId: imageChunk.attachmentId, distance })
-        .from(imageChunk)
-        .where(ne(imageChunk.issueKey, excludeIssueKey))
-        .orderBy(asc(distanceAlias))
-        .limit(formatLimitOffset(CHUNK_HITS));
-      for (const row of rows) note(row.attachmentId, row.distance);
+      for (const row of await nearestChunks(vector, since, CHUNK_HITS, excludeIssueKey)) {
+        note(row.attachmentId, row.distance);
+      }
     }),
     (async () => {
-      const distance = sql<number>`${vecCosineDistance(imageIndex.embedding, image.embedding)} as \`${distanceAlias}\``;
-      const rows = await forgeSQL
-        .select({ attachmentId: imageIndex.attachmentId, distance })
-        .from(imageIndex)
-        .where(ne(imageIndex.issueKey, excludeIssueKey))
-        .orderBy(asc(distanceAlias))
-        .limit(formatLimitOffset(WHOLE_HITS));
-      for (const row of rows) note(row.attachmentId, row.distance);
+      for (const row of await nearestImages(image.embedding, since, WHOLE_HITS, excludeIssueKey)) {
+        note(row.attachmentId, row.distance);
+      }
     })(),
   ]);
 

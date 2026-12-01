@@ -3,7 +3,7 @@
     "esm": true,
     "experimentalSpecifierResolution": "node"
   },
-  "include": ["./src"],
+  "include": ["./src", "./test", "./vitest.config.mts"],
   "compilerOptions": {
     "target": "ESNext",
     "useDefineForClassFields": true,
@@ -17,8 +17,11 @@
     "forceConsistentCasingInFileNames": true,
     "module": "ESNext",
     "moduleResolution": "Bundler",
-    "rootDir": "./src",
     "resolveJsonModule": true,
+    "paths": {
+      "@huggingface/transformers": ["./test/stubs/transformers.ts"],
+      "tesseract.js": ["./test/stubs/tesseract.ts"]
+    },
     "isolatedModules": true,
     "removeComments": true,
     "useUnknownInCatchVariables": false,

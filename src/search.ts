@@ -1,13 +1,14 @@
 // SPDX-FileCopyrightText: 2025-2026 Vasyl Zakharchenko
 // SPDX-License-Identifier: MIT
 
-import { and, asc, inArray, sql } from "drizzle-orm";
-import { formatLimitOffset, vecCosineDistance } from "forge-sql-orm";
+import { and, gte, inArray, sql } from "drizzle-orm";
+import { formatLimitOffset } from "forge-sql-orm";
 import { getAi } from "./ai";
 import { findCandidates } from "./candidates";
 import { forgeSQL } from "./db";
-import { imageChunk, imageIndex } from "./entities";
+import { imageIndex } from "./entities";
 import { fetchIssueSummary } from "./jira";
+import { getWindowCutoff } from "./settings";
 import {
   chunkTexts,
   compareIndexed,
@@ -17,6 +18,7 @@ import {
   tokenize,
   Verdict,
 } from "./textDiff";
+import { nearestChunks, nearestImages } from "./vectorSearch";
 
 const SEMANTIC_HITS = 30;
 const LIKE_HITS = 50;
@@ -64,40 +66,29 @@ function snippetOf(text: string, words: string[]): string {
   return `${from > 0 ? "…" : ""}${part}${from + SNIPPET_CHARS < text.length ? "…" : ""}`;
 }
 
-const distanceAlias = sql.raw("distance");
-
-async function likeRows(words: string[]): Promise<string[]> {
+async function likeRows(words: string[], since: Date): Promise<string[]> {
   if (words.length === 0) return [];
   const rows = await forgeSQL
     .select({ attachmentId: imageIndex.attachmentId })
     .from(imageIndex)
-    .where(and(...words.map((w) => sql`${searchable} like ${`%${escapeLike(w)}%`}`)))
+    .where(
+      and(
+        gte(imageIndex.createdAt, since),
+        ...words.map((w) => sql`${searchable} like ${`%${escapeLike(w)}%`}`),
+      ),
+    )
     .limit(formatLimitOffset(LIKE_HITS));
   return rows.map((r) => r.attachmentId);
 }
 
 /** Attachments nearest to the vector, best first (whole-text rows and chunks, best of both). */
-async function semanticRows(vector: number[]): Promise<Map<string, number>> {
+async function semanticRows(vector: number[], since: Date): Promise<Map<string, number>> {
   const best = new Map<string, number>();
   const note = (attachmentId: string, distance: number) =>
     best.set(attachmentId, Math.max(best.get(attachmentId) ?? -1, 1 - distance));
   const [whole, chunks] = await Promise.all([
-    forgeSQL
-      .select({
-        attachmentId: imageIndex.attachmentId,
-        distance: sql<number>`${vecCosineDistance(imageIndex.embedding, vector)} as \`${distanceAlias}\``,
-      })
-      .from(imageIndex)
-      .orderBy(asc(distanceAlias))
-      .limit(formatLimitOffset(SEMANTIC_HITS)),
-    forgeSQL
-      .select({
-        attachmentId: imageChunk.attachmentId,
-        distance: sql<number>`${vecCosineDistance(imageChunk.embedding, vector)} as \`${distanceAlias}\``,
-      })
-      .from(imageChunk)
-      .orderBy(asc(distanceAlias))
-      .limit(formatLimitOffset(SEMANTIC_HITS)),
+    nearestImages(vector, since, SEMANTIC_HITS),
+    nearestChunks(vector, since, SEMANTIC_HITS),
   ]);
   for (const row of [...whole, ...chunks]) note(row.attachmentId, row.distance);
   return best;
@@ -163,7 +154,11 @@ export async function searchByText(query: string): Promise<SearchResponse> {
   if (words.length === 0) return { results: [] };
   const ai = await getAi();
   const vector = await ai.getVector(embeddingInput(query) || query.toLowerCase());
-  const [likeIds, semantic] = await Promise.all([likeRows(words), semanticRows(vector)]);
+  const since = await getWindowCutoff();
+  const [likeIds, semantic] = await Promise.all([
+    likeRows(words, since),
+    semanticRows(vector, since),
+  ]);
 
   const semanticIds = [...semantic.entries()]
     .filter(([, similarity]) => similarity >= MIN_SEMANTIC)
@@ -203,7 +198,11 @@ export async function searchByImage(image: Buffer): Promise<SearchResponse> {
   const query = { tokens, errorTokens: extractErrorTokens(raw).join(" ") };
 
   const scored: Scored[] = [];
-  for (const candidate of await findCandidates({ embedding: whole, vectors }, "")) {
+  for (const candidate of await findCandidates(
+    { embedding: whole, vectors },
+    "",
+    await getWindowCutoff(),
+  )) {
     const wholeSimilarity = cosine(whole, candidate.embedding);
     const match = compareIndexed(
       query,

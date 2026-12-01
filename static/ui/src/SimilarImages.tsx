@@ -8,6 +8,7 @@ import { Inline, Stack } from "@atlaskit/primitives/compiled";
 import { Muted, Note, ResultBox } from "./ui";
 import { router } from "@forge/bridge";
 import { call } from "./api";
+import { useRealtimeRefresh } from "./useRealtimeRefresh";
 
 interface SimilarMatch {
   attachmentId: string;
@@ -32,8 +33,6 @@ interface SimilarResult {
   matches: SimilarMatch[];
 }
 
-const POLL_MS = 8000;
-const POLL_FOR_MS = 5 * 60 * 1000;
 const percent = (v: number) => `${Math.round(v * 100)}%`;
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
@@ -94,7 +93,6 @@ export const SimilarImages = () => {
   const [result, setResult] = useState<SimilarResult>();
   const [error, setError] = useState<string>();
   const [scanning, setScanning] = useState(false);
-  const [startedAt] = useState(() => Date.now());
   const autoScanned = useRef(false);
 
   const load = useCallback(async () => {
@@ -113,16 +111,17 @@ export const SimilarImages = () => {
     }
   }, []);
 
-  // Newly attached images are indexed in the background: keep looking for a few minutes.
   useEffect(() => {
     // load() only sets state after the awaited resolver call, never synchronously
     // oxlint-disable-next-line react/set-state-in-effect
     void load();
-    const timer = setInterval(() => {
-      if (Date.now() - startedAt < POLL_FOR_MS) void load();
-    }, POLL_MS);
-    return () => clearInterval(timer);
-  }, [load, startedAt]);
+  }, [load]);
+
+  // Newly attached images are indexed in the background. When that is done, or a screenshot that
+  // matches ours was indexed in another issue, the indexer sends an event to the channel of THIS
+  // issue (it knows which issues are related), and the panel looks again. There is no polling. The
+  // event carries no data: findSimilar answers.
+  useRealtimeRefresh("getRealtimeToken", "issue", load);
 
   const scan = async () => {
     setScanning(true);

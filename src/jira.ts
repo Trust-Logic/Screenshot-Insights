@@ -58,3 +58,39 @@ export async function downloadAttachment(id: string, actor: Actor): Promise<Buff
   }
   return buffer;
 }
+
+export interface IssueWithAttachments {
+  key: string;
+  attachments: JiraAttachment[];
+}
+
+/**
+ * One page of the issues that were updated since `since` and have attachments (as the app). An
+ * attachment is never newer than its issue's last update, so this covers every attachment of the
+ * window. `nextPageToken` is undefined on the last page.
+ */
+export async function searchIssuesWithAttachments(
+  since: Date,
+  pageToken?: string,
+): Promise<{ issues: IssueWithAttachments[]; nextPageToken?: string }> {
+  const day = since.toISOString().slice(0, 10);
+  const jql = `updated >= "${day}" AND attachments IS NOT EMPTY ORDER BY updated DESC`;
+  const url = pageToken
+    ? route`/rest/api/3/search/jql?jql=${jql}&fields=attachment&maxResults=100&nextPageToken=${pageToken}`
+    : route`/rest/api/3/search/jql?jql=${jql}&fields=attachment&maxResults=100`;
+  const response = await client("app").requestJira(url);
+  if (!response.ok) {
+    throw new Error(`Failed to search issues: ${response.status}`);
+  }
+  const body = (await response.json()) as {
+    issues?: { key: string; fields?: { attachment?: JiraAttachment[] } }[];
+    nextPageToken?: string;
+  };
+  return {
+    issues: (body.issues ?? []).map((i) => ({
+      key: i.key,
+      attachments: i.fields?.attachment ?? [],
+    })),
+    nextPageToken: body.nextPageToken,
+  };
+}

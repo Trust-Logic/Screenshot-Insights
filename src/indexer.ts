@@ -1,11 +1,12 @@
 // SPDX-FileCopyrightText: 2025-2026 Vasyl Zakharchenko
 // SPDX-License-Identifier: MIT
 
-import { eq, inArray, sql } from "drizzle-orm";
-import { formatLimitOffset } from "forge-sql-orm";
+import { createdSince, getWindowCutoff } from "./settings";
+import { inArray } from "drizzle-orm";
 import { getAi } from "./ai";
 import { forgeSQL } from "./db";
-import { imageChunk, imageIndex } from "./entities";
+import { imageChunk, imageIndex, indexTask } from "./entities";
+import { notifyIssuePanels } from "./related";
 import { downloadAttachment, fetchAttachments, MAX_ATTACHMENT_BYTES, pngAttachments } from "./jira";
 import { chunkTexts, embeddingInput, extractErrorTokens, tokenize } from "./textDiff";
 
@@ -20,13 +21,16 @@ async function chunkRows(
   issueKey: string,
   tokens: string,
   wholeEmbedding: number[],
+  createdAt: Date,
 ): Promise<ChunkRow[]> {
   const ai = await getAi();
   const texts = chunkTexts(tokens);
-  const rows: ChunkRow[] = [{ attachmentId, issueKey, part: 0, embedding: wholeEmbedding }];
+  const rows: ChunkRow[] = [
+    { attachmentId, issueKey, part: 0, embedding: wholeEmbedding, createdAt },
+  ];
   for (const [part, text] of texts.entries()) {
     if (part === 0) continue;
-    rows.push({ attachmentId, issueKey, part, embedding: await ai.getVector(text) });
+    rows.push({ attachmentId, issueKey, part, embedding: await ai.getVector(text), createdAt });
   }
   return rows;
 }
@@ -40,13 +44,95 @@ async function saveChunks(rows: ChunkRow[]): Promise<void> {
   }
 }
 
+export interface IndexFile {
+  attachmentId: string;
+  issueKey: string;
+  filename: string;
+  /** When the attachment was created in Jira. */
+  created: Date;
+}
+
+/** Images downloaded and read (OCR) together; also the granularity of the time budget. */
+const GROUP_SIZE = 5;
+
+/**
+ * OCR + embeddings of the given images, stored in the index. Returns the attachments that are now
+ * indexed (`done`) and those that could not be read (`failed`). Images left when `deadline` has
+ * passed are in neither list, so the caller can pick them up again.
+ */
+export async function indexFiles(
+  files: IndexFile[],
+  deadline = Number.POSITIVE_INFINITY,
+): Promise<{ done: string[]; failed: string[] }> {
+  const done: string[] = [];
+  const failed: string[] = [];
+  const ai = await getAi();
+  for (let from = 0; from < files.length; from += GROUP_SIZE) {
+    if (Date.now() > deadline) break;
+    const group = files.slice(from, from + GROUP_SIZE);
+    const downloaded = await Promise.all(
+      group.map(async (file) => {
+        try {
+          return await downloadAttachment(file.attachmentId, "app");
+        } catch (e) {
+          console.warn(`Could not download ${file.attachmentId}:`, e);
+          return null;
+        }
+      }),
+    );
+    const readable = group.filter((_, i) => downloaded[i]);
+    for (const file of group) if (!readable.includes(file)) failed.push(file.attachmentId);
+    if (readable.length === 0) continue;
+
+    let texts: string[];
+    try {
+      texts = await ai.recognizeTexts(downloaded.filter((b): b is Buffer => b !== null));
+    } catch (e) {
+      console.warn("OCR failed for a group of images:", e);
+      failed.push(...readable.map((f) => f.attachmentId));
+      continue;
+    }
+    for (const [i, file] of readable.entries()) {
+      const tokens = tokenize(texts[i]).join(" ");
+      const embedding = await ai.getVector(embeddingInput(texts[i]));
+      try {
+        await forgeSQL.insert(imageIndex).values([
+          {
+            attachmentId: file.attachmentId,
+            issueKey: file.issueKey,
+            filename: file.filename.slice(0, 255),
+            tokens,
+            errorTokens: extractErrorTokens(texts[i]).join(" "),
+            fullText: cleanText(texts[i]),
+            embedding,
+            createdAt: file.created,
+          },
+        ]);
+      } catch (e) {
+        // a concurrent run indexed the same attachment first (unique key); it is indexed
+        console.warn(`Could not index attachment ${file.attachmentId}:`, e);
+        done.push(file.attachmentId);
+        continue;
+      }
+      await saveChunks(
+        await chunkRows(file.attachmentId, file.issueKey, tokens, embedding, file.created),
+      );
+      done.push(file.attachmentId);
+    }
+  }
+  return { done, failed };
+}
+
 /**
  * Indexes the PNG attachments of an issue that are not in the index yet (OCR + embeddings).
  * Idempotent, so it is safe to run on every issue event. Returns the number of new images.
  */
 export async function indexIssue(issueKey: string): Promise<number> {
-  const images = pngAttachments(await fetchAttachments(issueKey, "app")).filter(
-    (a) => a.size <= MAX_ATTACHMENT_BYTES,
+  const images = createdSince(
+    pngAttachments(await fetchAttachments(issueKey, "app")).filter(
+      (a) => a.size <= MAX_ATTACHMENT_BYTES,
+    ),
+    await getWindowCutoff(),
   );
   if (images.length === 0) {
     return 0;
@@ -62,115 +148,19 @@ export async function indexIssue(issueKey: string): Promise<number> {
     );
   const knownIds = new Set(known.map((row) => row.attachmentId));
   const fresh = images.filter((a) => !knownIds.has(a.id));
-  if (fresh.length === 0) {
-    return 0;
+  const { done } = await indexFiles(
+    fresh.map((a) => ({
+      attachmentId: a.id,
+      issueKey,
+      filename: a.filename,
+      created: new Date(a.created),
+    })),
+  );
+  if (done.length > 0) {
+    // the hourly scan may have marked the same screenshot as a task before this event came
+    await forgeSQL.delete(indexTask).where(inArray(indexTask.attachmentId, done));
+    // the panels of this issue and of the issues that have a match among the new screenshots
+    await notifyIssuePanels(done);
   }
-
-  const ai = await getAi();
-  const buffers = await Promise.all(fresh.map((a) => downloadAttachment(a.id, "app")));
-  const texts = await ai.recognizeTexts(buffers);
-  let inserted = 0;
-  for (const [i, attachment] of fresh.entries()) {
-    const tokens = tokenize(texts[i]).join(" ");
-    const embedding = await ai.getVector(embeddingInput(texts[i]));
-    try {
-      await forgeSQL.insert(imageIndex).values([
-        {
-          attachmentId: attachment.id,
-          issueKey,
-          filename: attachment.filename.slice(0, 255),
-          tokens,
-          errorTokens: extractErrorTokens(texts[i]).join(" "),
-          fullText: cleanText(texts[i]),
-          embedding,
-        },
-      ]);
-      inserted++;
-    } catch (e) {
-      // a concurrent event indexed the same attachment first (unique key); nothing to do
-      console.warn(`Could not index attachment ${attachment.id}:`, e);
-      continue;
-    }
-    await saveChunks(await chunkRows(attachment.id, issueKey, tokens, embedding));
-  }
-  return inserted;
-}
-
-const NO_CHUNKS = sql`${imageIndex.attachmentId} not in (select attachment_id from image_chunk)`;
-
-/**
- * Adds the chunk vectors to images indexed before chunks existed. Works from the stored words, so
- * no OCR is needed. Returns how many images were processed and how many are still missing chunks.
- */
-export async function backfillChunks(
-  budgetMs = 200_000,
-): Promise<{ done: number; remaining: number }> {
-  const started = Date.now();
-  let done = 0;
-  while (Date.now() - started < budgetMs) {
-    const rows = await forgeSQL
-      .select({
-        attachmentId: imageIndex.attachmentId,
-        issueKey: imageIndex.issueKey,
-        tokens: imageIndex.tokens,
-        embedding: imageIndex.embedding,
-      })
-      .from(imageIndex)
-      .where(NO_CHUNKS)
-      .limit(formatLimitOffset(10));
-    if (rows.length === 0) break;
-    for (const row of rows) {
-      await saveChunks(await chunkRows(row.attachmentId, row.issueKey, row.tokens, row.embedding));
-      done++;
-    }
-  }
-  const [{ remaining }] = await forgeSQL
-    .select({ remaining: sql<number>`count(*)` })
-    .from(imageIndex)
-    .where(NO_CHUNKS);
-  return { done, remaining: Number(remaining) };
-}
-
-const NO_TEXT = sql`${imageIndex.fullText} is null`;
-
-/**
- * Stores the full OCR text of images indexed before it was kept. Needs OCR again (the attachment
- * is downloaded), so it works in small batches within the time budget.
- */
-export async function backfillText(
-  budgetMs = 200_000,
-): Promise<{ done: number; remaining: number }> {
-  const started = Date.now();
-  let done = 0;
-  const ai = await getAi();
-  while (Date.now() - started < budgetMs) {
-    const rows = await forgeSQL
-      .select({ attachmentId: imageIndex.attachmentId })
-      .from(imageIndex)
-      .where(NO_TEXT)
-      .limit(formatLimitOffset(3));
-    if (rows.length === 0) break;
-    for (const row of rows) {
-      let text = "";
-      try {
-        const [recognized] = await ai.recognizeTexts([
-          await downloadAttachment(row.attachmentId, "app"),
-        ]);
-        text = cleanText(recognized);
-      } catch (e) {
-        // deleted or unreadable attachment: store an empty text so it is not retried forever
-        console.warn(`Could not read ${row.attachmentId} again:`, e);
-      }
-      await forgeSQL
-        .update(imageIndex)
-        .set({ fullText: text })
-        .where(eq(imageIndex.attachmentId, row.attachmentId));
-      done++;
-    }
-  }
-  const [{ remaining }] = await forgeSQL
-    .select({ remaining: sql<number>`count(*)` })
-    .from(imageIndex)
-    .where(NO_TEXT);
-  return { done, remaining: Number(remaining) };
+  return done.length;
 }

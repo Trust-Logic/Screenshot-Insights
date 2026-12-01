@@ -4,16 +4,27 @@
 import Resolver, { Request } from "@forge/resolver";
 import api, { route } from "@forge/api";
 import { Queue } from "@forge/events";
-import { applySchemaMigrations } from "forge-sql-orm";
+import { applySchemaMigrations, dropSchemaMigrations } from "forge-sql-orm";
 import { eq, inArray, sql } from "drizzle-orm";
 import migration from "./migration";
 import { forgeSQL } from "./db";
 import { findCandidates } from "./candidates";
 import { imageIndex } from "./entities";
 import { fetchAttachments, fetchIssueSummary, MAX_ATTACHMENT_BYTES, pngAttachments } from "./jira";
-import { backfillChunks, backfillText, indexIssue } from "./indexer";
+import { indexIssue } from "./indexer";
+import {
+  getWindowMonths,
+  isWindowOption,
+  setWindowMonths,
+  WINDOW_MONTH_OPTIONS,
+  createdSince,
+  getWindowCutoff,
+} from "./settings";
+import { signIssueSubscribeToken } from "./issueEvents";
+import { describeError, getProgress, publishProgress, signSubscribeToken } from "./progress";
+import { discover, indexBatch, startDiscovery } from "./sync";
 import { searchByImage, searchByText } from "./search";
-import { compareIndexed, cosine, IndexedText, StoredMatch } from "./textDiff";
+import { compareIndexed, cosine, IndexedText, isRelevantMatch, StoredMatch } from "./textDiff";
 
 // Several Forge functions share this bundle so that their memory stays separate:
 //  - `handler` (resolver): SQL reads, never loads the AI models;
@@ -22,7 +33,6 @@ const resolver = new Resolver();
 
 const MAX_MATCHES = 3;
 const MAX_WORDS = 12;
-const MIN_SIMILAR = 0.85;
 const INDEX_QUEUE = "index-queue";
 
 type IssueContext = { extension?: { issue?: { key?: string } } };
@@ -93,8 +103,13 @@ async function fetchLinkedKeys(issueKey: string): Promise<Set<string>> {
 
 resolver.define("findSimilar", async (req: Request): Promise<SimilarResult> => {
   const issueKey = getIssueKey(req);
-  const images = pngAttachments(await fetchAttachments(issueKey, "user")).filter(
-    (a) => a.size <= MAX_ATTACHMENT_BYTES,
+  // screenshots older than the admin's time window are not indexed, so they are not "pending"
+  const since = await getWindowCutoff();
+  const images = createdSince(
+    pngAttachments(await fetchAttachments(issueKey, "user")).filter(
+      (a) => a.size <= MAX_ATTACHMENT_BYTES,
+    ),
+    since,
   );
   const own = await loadIndexed(images.map((a) => a.id));
   const pending = images.length - own.length;
@@ -108,14 +123,11 @@ resolver.define("findSimilar", async (req: Request): Promise<SimilarResult> => {
     }
   >();
   for (const image of own) {
-    for (const candidate of await findCandidates(image, issueKey)) {
+    for (const candidate of await findCandidates(image, issueKey, since)) {
       const whole = cosine(image.embedding, candidate.embedding);
       const match = compareIndexed(image, candidate, whole, false, candidate.chunkSimilarity);
-      // "similar" alone is noisy (same app, same menu): require a strong match or the same error text
-      const relevant =
-        match.verdict === "same" ||
-        match.sameError ||
-        (match.verdict === "similar" && match.semanticSimilarity >= MIN_SIMILAR);
+      // "similar" alone is noisy (same app, same menu): a strong match or the same error text
+      const relevant = isRelevantMatch(match);
       if (!relevant) continue;
       // a crop is far from the whole page: report the closest chunk, not the whole-text similarity
       const similarity = Math.max(whole, candidate.chunkSimilarity);
@@ -164,6 +176,16 @@ resolver.define("findSimilar", async (req: Request): Promise<SimilarResult> => {
 const enqueueIndexing = (issueKey: string) =>
   new Queue({ key: INDEX_QUEUE }).push({ body: { issueKey } });
 
+// The token that lets the panel of this issue follow its matches live (subscribe, this issue
+// only). Only a user who can see the issue gets one: the issue is loaded as the user.
+resolver.define("getRealtimeToken", async (req: Request) => {
+  const issueKey = getIssueKey(req);
+  if (!(await fetchIssueSummary(issueKey))) {
+    throw new Error("You cannot see this issue");
+  }
+  return signIssueSubscribeToken(issueKey);
+});
+
 resolver.define("scanIssue", async (req: Request): Promise<void> => {
   await enqueueIndexing(getIssueKey(req));
 });
@@ -205,6 +227,59 @@ searchResolver.define("searchImage", async (req: Request<{ imageBase64: string }
 
 export const handlerSearch = searchResolver.getDefinitions();
 
+// Admin / configure page (jira:adminPage): its own function, it only touches the settings table.
+const adminResolver = new Resolver();
+
+async function requireJiraAdmin(): Promise<void> {
+  const response = await api
+    .asUser()
+    .requestJira(route`/rest/api/3/mypermissions?permissions=ADMINISTER`);
+  const body = response.ok
+    ? ((await response.json()) as { permissions?: { ADMINISTER?: { havePermission?: boolean } } })
+    : undefined;
+  if (!body?.permissions?.ADMINISTER?.havePermission) {
+    throw new Error("Only Jira administrators can change these settings");
+  }
+}
+
+adminResolver.define("getSettings", async () => ({
+  windowMonths: await getWindowMonths(),
+  windowOptions: [...WINDOW_MONTH_OPTIONS],
+}));
+
+// Progress of the catch-up job, read from the tables. For Jira administrators only: the realtime
+// event only says "refresh", the page then asks for the state here.
+adminResolver.define("getProgress", async () => {
+  await requireJiraAdmin();
+  return getProgress();
+});
+
+// "Index now": the same scan the hourly trigger starts, so an administrator does not have to wait.
+// The token that lets this administrator follow the progress live (subscribe only). Without it
+// nobody can subscribe to the signed channel.
+adminResolver.define("getRealtimeToken", async () => {
+  await requireJiraAdmin();
+  return signSubscribeToken();
+});
+
+adminResolver.define("startIndexing", async () => {
+  await requireJiraAdmin();
+  await startDiscovery();
+  return { started: true };
+});
+
+adminResolver.define("saveSettings", async (req: Request<{ windowMonths: number }>) => {
+  await requireJiraAdmin();
+  const months = Number(req.payload.windowMonths);
+  if (!isWindowOption(months)) {
+    throw new Error(`Choose one of ${WINDOW_MONTH_OPTIONS.join(", ")} months`);
+  }
+  await setWindowMonths(months);
+  return { windowMonths: months };
+});
+
+export const handlerAdmin = adminResolver.getDefinitions();
+
 // --- background indexing (separate Forge function, so the models never share memory with the resolver)
 
 export const handlerIssueEvent = async (event: { issue?: { key?: string } }): Promise<void> => {
@@ -215,30 +290,30 @@ export const handlerIssueEvent = async (event: { issue?: { key?: string } }): Pr
 };
 
 // Async events API v2: the consumer is a plain function and the pushed data is `event.body`.
-export const handlerIndexQueue = async (event: {
-  body: { issueKey?: string; backfill?: boolean; backfillText?: boolean };
-}): Promise<void> => {
-  if (event.body.backfillText) {
-    const { done, remaining } = await backfillText();
-    console.log(`Stored the text of ${done} image(s), ${remaining} remaining`);
-    if (remaining > 0 && done > 0) {
-      await new Queue({ key: INDEX_QUEUE }).push({ body: { backfillText: true } });
-    }
-    return;
-  }
-  if (event.body.backfill) {
-    const { done, remaining } = await backfillChunks();
-    console.log(`Backfilled chunks of ${done} image(s), ${remaining} remaining`);
-    if (remaining > 0 && done > 0) {
-      await new Queue({ key: INDEX_QUEUE }).push({ body: { backfill: true } });
-    }
-    return;
-  }
+export const handlerIndexQueue = async (event: { body: { issueKey?: string } }): Promise<void> => {
   const { issueKey } = event.body;
   if (issueKey) {
-    console.log(`Indexed ${await indexIssue(issueKey)} new image(s) of ${issueKey}`);
+    try {
+      const indexed = await indexIssue(issueKey);
+      console.log(`Indexed ${indexed} new image(s) of ${issueKey}`);
+      // new screenshots changed the index: tell the admin page (nothing to tell for an issue
+      // update that brought no new screenshot, and that is the usual case)
+      if (indexed > 0) await publishProgress();
+    } catch (e) {
+      // Forge SQL hides the reason in `debug`, which a plain log prints as [Object]
+      console.error(`Could not index ${issueKey}: ${describeError(e).details}`);
+      throw e;
+    }
   }
 };
+
+// Hourly scheduled trigger -> discover queue -> index-batch queue (see src/sync.ts).
+export const handlerSchedule = async (): Promise<void> => startDiscovery();
+
+export const handlerDiscover = async (event: { body: { pageToken?: string } }): Promise<void> =>
+  discover(event.body?.pageToken);
+
+export const handlerIndexBatch = async (): Promise<void> => indexBatch();
 
 // --- development helper: run the indexing for one issue synchronously and see the result/error.
 // The URL has no authentication, so it only indexes (idempotent) and returns counts and errors.
@@ -264,7 +339,7 @@ async function debugSimilar(issueKey: string) {
     .where(eq(imageIndex.issueKey, issueKey));
   const out = [];
   for (const image of own) {
-    const candidates = await findCandidates(image, issueKey);
+    const candidates = await findCandidates(image, issueKey, await getWindowCutoff());
     out.push({
       image: image.filename,
       words: image.tokens.split(" ").length,
@@ -314,14 +389,6 @@ export const handlerDebugIndex = async (event: { queryParameters?: Record<string
       return json(500, { error: e instanceof Error ? e.message : String(e) });
     }
   }
-  if (event.queryParameters?.backfilltext?.[0] === "1") {
-    await new Queue({ key: INDEX_QUEUE }).push({ body: { backfillText: true } });
-    return json(200, { queued: "full text backfill" });
-  }
-  if (event.queryParameters?.backfill?.[0] === "1") {
-    await new Queue({ key: INDEX_QUEUE }).push({ body: { backfill: true } });
-    return json(200, { queued: "chunk backfill" });
-  }
   const key = event.queryParameters?.issue?.[0];
   if (!key || !/^[A-Z][A-Z0-9_]*-\d+$/.test(key)) {
     return json(400, { error: "Use ?issue=KEY-1 (add &reset=1 to drop its index rows first)" });
@@ -354,3 +421,7 @@ export const handlerDebugIndex = async (event: { queryParameters?: Record<string
 };
 
 export const handlerMigration = async () => applySchemaMigrations(migration);
+
+// TEMPORARY web trigger: drops every table and the migration history (forge-sql-orm refuses to do
+// it in PRODUCTION). To be removed when there is a production version.
+export const handlerDropMigrations = async () => dropSchemaMigrations();

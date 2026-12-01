@@ -7,20 +7,23 @@ import { createRoot } from "react-dom/client";
 import { view } from "@forge/bridge";
 import { App } from "./App";
 import { SearchPage } from "./SearchPage";
+import { AdminPage } from "./AdminPage";
 
 const container = document.getElementById("root");
 const root = createRoot(container!);
 
-// One Custom UI resource serves both modules: the issue panel and the global search page.
+// One Custom UI resource serves the issue panel, the global search page and the admin page.
 const renderApp = async () => {
-  let isGlobalPage = false;
+  let moduleType: string | undefined;
   try {
     const context = await view.getContext();
-    isGlobalPage = context.extension?.type === "jira:globalPage";
+    moduleType = context.extension?.type;
   } catch (e) {
     console.error(e);
   }
-  root.render(isGlobalPage ? <SearchPage /> : <App />);
+  if (moduleType === "jira:adminPage") root.render(<AdminPage />);
+  else if (moduleType === "jira:globalPage") root.render(<SearchPage />);
+  else root.render(<App />);
 };
 view.theme
   .enable()

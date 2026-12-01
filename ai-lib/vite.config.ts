@@ -60,7 +60,7 @@ export default defineConfig((config: UserConfig) => {
         fileName: "index",
         formats: ["es"] as LibraryFormats[],
       },
-      minify: "esbuild",
+      minify: "esbuild" as const,
       rollupOptions: {
         external: [/^node:.*$/],
         output: {

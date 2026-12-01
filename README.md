@@ -21,6 +21,16 @@ Everything runs inside Forge: OCR (`tesseract.js`), sentence embeddings (`all-Mi
 4. Computes a **384-dim MiniLM embedding** of the whole text and of its four quarters (so a small crop can still match the page that contains it).
 5. Stores everything in two tables (see [Data model](#data-model)). Inserts are idempotent (unique key on the attachment id).
 
+### Catching up (hourly)
+
+Issue events can be missed (the app was installed later, a function failed), so an hourly **scheduled trigger** (`onSchedule`) makes sure every screenshot of the look-back window ends up in the index (`src/sync.ts`):
+
+1. `onSchedule` pushes a message to the `discover-queue`.
+2. `discoverConsumer` searches Jira (`updated >= <window start> AND attachments IS NOT EMPTY`, 100 issues per page, continuing itself through the queue for large sites), keeps the PNG attachments (≤ 8 MB) of the window that are not in `image_index`, and **marks** them as rows of `index_task` (`INSERT IGNORE`, so a screenshot is never added twice).
+3. If tasks are pending and no batch chain is running, it starts one on the `index-batch-queue`. `indexBatchConsumer` takes the **10 newest** tasks (`BATCH_SIZE`), indexes them (OCR + embeddings), deletes the finished tasks and, while tasks are left, queues the next batch with a **30 s delay** (`BATCH_DELAY_SECONDS`). The chain ends when no task is left.
+4. A screenshot that cannot be read is retried up to 3 times (`MAX_ATTEMPTS`); its row then stays, so the scan does not add it again. Only one batch runs at a time (queue `concurrency` limit 1), and a KVS heartbeat prevents a second chain while one is running.
+5. A screenshot attached to a new or changed issue is indexed at once by the issue event into the same index (`image_index`), so the scan skips it. If the scan had marked it before the event came, the event deletes that task, and a batch drops a task whose screenshot is already indexed without reading it again. The issue event also sends the admin event when it indexed at least one new screenshot (not for an update without one), so the page shows it.
+
 ### Similar images (issue panel)
 
 `findSimilar` (`src/index.ts`, `src/candidates.ts`, `src/textDiff.ts`):
@@ -28,6 +38,7 @@ Everything runs inside Forge: OCR (`tesseract.js`), sentence embeddings (`all-Mi
 - Every chunk vector of the issue's images is searched with `VEC_COSINE_DISTANCE` among the chunks of **other** issues (plus a whole-text nearest-neighbour safety net).
 - Candidates are re-scored with the words: Jaccard overlap, containment of a crop in a larger text, shared word pairs, and shared error tokens → verdict `same` / `similar` / `different`.
 - The best match per issue (max 3) is shown with removed/added words. You can link the issues (`Relates`) or jump to the issue. Issues the user cannot see are dropped (the issue is loaded as the user).
+- **No polling.** The panel asks `findSimilar` when it opens. When a screenshot is indexed (by an issue event or by a batch of the hourly scan), `notifyIssuePanels` (`src/related.ts`) sends an event `{ type: "issue" }` (no data) to the **signed channel of each issue the new screenshot concerns**: its own issue, and every issue that has a screenshot it matches, found with the same vector search and the same rule as the panel (`isRelevantMatch`). So a panel that showed "no similar screenshots" updates when a matching screenshot appears in another issue, and the panels of unrelated issues are not disturbed. At most 25 issues are told per indexing. The panel then asks `findSimilar` again, which loads everything as the viewing user. The channel is `issue-index-<KEY>`; the token comes from `getRealtimeToken`, which gives one only to a user who can see the issue, and Forge delivers an event only to a subscription whose token has exactly the same claims (`{ scope: "issue", issueKey }`), so a token works for its own issue only. The match is computed from the new screenshot's side, so it can differ slightly from what the other panel's own search finds; the panel always has the last word.
 
 ### Search (global page)
 
@@ -40,13 +51,17 @@ Everything runs inside Forge: OCR (`tesseract.js`), sentence embeddings (`all-Mi
 
 The memory limits of Forge functions drive the layout. One bundle, several functions (`manifest.yml`):
 
-| Function             | Handler                   | Purpose                                                                      |
-| -------------------- | ------------------------- | ---------------------------------------------------------------------------- |
-| `resolver`           | `index.handler`           | Issue panel: similar-image lookup, linking. **Never loads the AI models.**   |
-| `searchResolver`     | `index.handlerSearch`     | Global page: embeddings + OCR of the query.                                  |
-| `onIssueEvent`       | `index.handlerIssueEvent` | Light trigger, only enqueues the issue.                                      |
-| `indexConsumer`      | `index.handlerIndexQueue` | OCR + embeddings, writes the index (300 s timeout). Also runs the backfills. |
-| `runSchemaMigration` | `index.handlerMigration`  | Applies migrations on app install/upgrade.                                   |
+| Function             | Handler                   | Purpose                                                                    |
+| -------------------- | ------------------------- | -------------------------------------------------------------------------- |
+| `resolver`           | `index.handler`           | Issue panel: similar-image lookup, linking. **Never loads the AI models.** |
+| `searchResolver`     | `index.handlerSearch`     | Global page: embeddings + OCR of the query.                                |
+| `adminResolver`      | `index.handlerAdmin`      | Admin / configure page: reads and saves the settings.                      |
+| `onIssueEvent`       | `index.handlerIssueEvent` | Light trigger, only enqueues the issue.                                    |
+| `indexConsumer`      | `index.handlerIndexQueue` | OCR + embeddings, writes the index (300 s timeout).                        |
+| `onSchedule`         | `index.handlerSchedule`   | Hourly scheduled trigger: puts a scan on the `discover-queue`.             |
+| `discoverConsumer`   | `index.handlerDiscover`   | Finds the images that are not indexed and marks them as `index_task` rows. |
+| `indexBatchConsumer` | `index.handlerIndexBatch` | Indexes one batch of tasks, then queues the next batch after a pause.      |
+| `runSchemaMigration` | `index.handlerMigration`  | Applies migrations on app install/upgrade.                                 |
 
 Other details:
 
@@ -58,24 +73,31 @@ Other details:
 
 Defined with Drizzle in `src/entities/schema.ts`, migrations in `src/migration/`.
 
-| Table         | Columns                                                                                                                                   |
-| ------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
-| `image_index` | `id`, `attachment_id` (unique), `issue_key`, `filename`, `tokens`, `error_tokens`, `full_text` (nullable), `embedding VECTOR(384)`        |
-| `image_chunk` | `id`, `attachment_id`, `issue_key`, `part` (0 = whole text, 1–4 = quarters), `embedding VECTOR(384)`; unique on (`attachment_id`, `part`) |
+| Table         | Columns                                                                                                                                                                         |
+| ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `image_index` | `id` (random UUID), `attachment_id` (unique), `issue_key`, `filename`, `tokens`, `error_tokens`, `full_text` (nullable), `embedding VECTOR(384)`, `created_at` (indexed)        |
+| `index_task`  | `id` (random UUID), `attachment_id` (unique), `issue_key`, `filename`, `attempts`, `created_at` (indexed)                                                                       |
+| `image_chunk` | `id` (random UUID), `attachment_id`, `issue_key`, `part` (0 = whole text, 1–4 = quarters), `embedding VECTOR(384)`, `created_at` (indexed); unique on (`attachment_id`, `part`) |
 
-Migrations: `v1` creates `image_index`, `v2` adds `image_chunk`, `v3` adds `full_text`. Rows indexed before a column/table existed are filled by the backfill jobs (`backfillChunks`, `backfillText`), which re-queue themselves until nothing is left.
+There is a single migration, `v1`, that creates the three tables with their indexes. The primary keys are random UUIDs (`VARBINARY(16)`), not `AUTO_INCREMENT`, so there are no write hotspots in TiDB; `created_at` is the date of the attachment in Jira.
 
 ## Resolvers
 
-| Function         | Resolver      | Description                                           |
-| ---------------- | ------------- | ----------------------------------------------------- |
-| `resolver`       | `findSimilar` | Similar images of the current issue's PNG attachments |
-| `resolver`       | `scanIssue`   | Queue the current issue for (re)indexing              |
-| `resolver`       | `linkIssue`   | Create a `Relates` link to another issue              |
-| `searchResolver` | `searchText`  | `{ query }` (max 200 chars)                           |
-| `searchResolver` | `searchImage` | `{ imageBase64 }` (max 6 MB)                          |
+| Function         | Resolver           | Description                                                                                      |
+| ---------------- | ------------------ | ------------------------------------------------------------------------------------------------ |
+| `resolver`       | `findSimilar`      | Similar images of the current issue's PNG attachments                                            |
+| `resolver`       | `getRealtimeToken` | Subscribe-only token for the channel of the current issue; only for a user who can see the issue |
+| `resolver`       | `scanIssue`        | Queue the current issue for (re)indexing                                                         |
+| `resolver`       | `linkIssue`        | Create a `Relates` link to another issue                                                         |
+| `searchResolver` | `searchText`       | `{ query }` (max 200 chars)                                                                      |
+| `searchResolver` | `searchImage`      | `{ imageBase64 }` (max 6 MB)                                                                     |
+| `adminResolver`  | `getSettings`      | `{ windowMonths, windowOptions }`                                                                |
+| `adminResolver`  | `getProgress`      | Progress snapshot from `image_index` / `index_task`; Jira administrators only                    |
+| `adminResolver`  | `startIndexing`    | Starts the scan now, like the hourly trigger; Jira administrators only                           |
+| `adminResolver`  | `getRealtimeToken` | Subscribe-only token for the progress channel; Jira administrators only                          |
+| `adminResolver`  | `saveSettings`     | `{ windowMonths }` (3, 6 or 9); Jira administrators only                                         |
 
-`handlerDebugIndex` in `src/index.ts` is a development helper (list the index, reset/re-index an issue, dump candidate metrics, run backfills). It is **not** wired in `manifest.yml` (it has no authentication), so add a web trigger only temporarily if you need it.
+`handlerDebugIndex` in `src/index.ts` is a development helper (list the index, reset/re-index an issue, dump candidate metrics). It is **not** wired in `manifest.yml` (it has no authentication), so add a web trigger only temporarily if you need it.
 
 ## Project structure
 
@@ -83,11 +105,15 @@ Migrations: `v1` creates `image_index`, `v2` adds `image_chunk`, `v3` adds `full
 manifest.yml            Forge modules, functions, SQL, extraFiles
 src/
   index.ts              resolvers, queue consumer, trigger, debug helper
-  indexer.ts            OCR + embeddings -> image_index / image_chunk, backfills
-  candidates.ts         vector search for similar images
+  sync.ts               hourly scan: discover -> index tasks -> batches
+  related.ts            tells the panels of the issues a new screenshot concerns (realtime)
+  indexer.ts            OCR + embeddings -> image_index / image_chunk
+  candidates.ts         candidates for similar images (vector search + re-scoring input)
+  vectorSearch.ts       nearest vectors: created_at filter first (CTE), then VEC_COSINE_DISTANCE
   search.ts             text / image search (LIKE + vectors, RRF)
   textDiff.ts           tokenizing, word/phrase overlap, verdict heuristics
   ai.ts                 lazy loader of the AI sidecar
+  settings.ts           admin settings (look-back window) in Forge KVS
   jira.ts               attachments / issue summary helpers
   entities/, migration/ Drizzle schema and SQL migrations
 ai-lib/                 sidecar bundle: transformers.js (ONNX) + tesseract.js
@@ -135,11 +161,51 @@ forge tunnel
 
 A **husky** pre-commit hook formats the staged files (oxfmt), then runs `oxlint` and `knip`; it is installed by `npm install`.
 
-Other scripts: `npm run format` / `format:check` (oxfmt), `npm run lint` / `lint:fix` (oxlint), `npm run knip` (unused code), `npm run check` (all checks + type-check), `npm run forge:debug`.
+Tests (vitest): `npm test` runs all of them, `npm run test:coverage` also writes the coverage reports used by SonarCloud (`coverage/lcov.info`, `static/ui/coverage/lcov.info`). They need no Jira, Forge or network.
+
+- **Backend** (`test/`): the Forge packages (`@forge/api`, `@forge/events`, `@forge/kvs`, `@forge/realtime`) and Forge SQL are replaced by test doubles (`test/helpers/db.ts` is a recording stand-in for `forgeSQL`). They cover the matching heuristics, settings, Jira calls, indexing, the hourly scan and batches, progress and realtime, search, and every resolver including the administrator checks. The vector search is checked against the SQL a real Drizzle builder generates (filter by `created_at` first, then `VEC_COSINE_DISTANCE`).
+- **AI sidecar** (`test/ai.test.ts`, `test/aiLib*.test.ts`): the loader (`src/ai.ts`) runs against a fake sidecar bundle in a temporary directory, and `ai-lib/src/index.ts` against replaced `@huggingface/transformers` and `tesseract.js` (see `test/stubs/`, wired through `resolve.alias` and `paths`, so the sidecar's own `node_modules` are not needed). The sidecar's Vite configuration, including the onnxruntime inlining plugin, is tested too. The real models, the native ONNX runtime and the OCR worker are not run: that is only possible in a deployed function.
+- **Custom UI** (`static/ui/test/`): React Testing Library on jsdom with `@forge/bridge` replaced: the issue panel, the search page (text, paste, drop, file), the admin page, the progress (the first snapshot, and the state read again on every realtime event) and the entry point that picks the page of each Forge module.
+
+Other scripts: `npm run format` / `format:check` (oxfmt), `npm run lint` / `lint:fix` (oxlint), `npm run knip` (unused code), `npm run check` (format, lint, type-check, knip and tests), `npm run forge:debug`.
 
 ## Tuning
 
 The similarity logic is heuristic, not a calibrated classifier. Thresholds live in `src/textDiff.ts` (`judge`, `SAME_ERROR_OVERLAP`, `CROP_*`), `src/index.ts` (`MIN_SIMILAR`, `CANDIDATES_PER_IMAGE`, `MAX_MATCHES`) and `src/search.ts` (`MIN_SEMANTIC`, `MIN_IMAGE_SIMILARITY`). Diff defaults: `threshold = 30`, `tolerance = 2` px (max 10).
+
+## Admin page
+
+**Jira settings → Apps → Screenshot Insights** (`jira:adminPage`, also the app's _Configure_ page) sets how far back screenshots are looked at: **3 months (default)**, 6 or 9 months. Only attachments created within that period are indexed, and every search (similar screenshots, text and image search) looks only at rows whose `created_at` is inside it: the rows are filtered first (a CTE over `created_at`, which is indexed), and only then ranked with `VEC_COSINE_DISTANCE`. The text `LIKE` search uses the same filter. The setting is stored in Forge KVS (`@forge/kvs`, scope `storage:app`) and only Jira administrators can save it. Rows that fall out of the window are not deleted yet (a cleanup of older rows is planned), they are only ignored.
+
+### Indexing progress (admin page)
+
+**Errors are shown, not only logged.** The scan and the batches run in the background, so a failure used to be visible only in `forge logs`. Now `discover` and `indexBatch` catch an exception, store it in KVS (`index_last_error_scan` / `index_last_error_batch`: job, time, message), notify the admin page and rethrow it, so Forge still marks the run as failed. The page shows it in red as **Last error** until a later run of the same job succeeds. A failed batch also ends the chain's heartbeat, so the status turns to **Stalled** at once.
+
+**Stalled.** When tasks are waiting but no batch has reported for 10 minutes (it stopped or failed), the status is **Stalled** with a hint to press **Index now**, instead of a forever "Indexing".
+
+**No SQL on the page.** When the failure is a failed SQL query, the page shows only "An SQL query failed": neither the query nor the database's answer is stored in KVS or returned by `getProgress`. Other failures (a Jira search, OCR, ...) show their message.
+
+**Logs show the real reason.** Forge SQL errors only say "Unknown SQL execution error" and keep the cause in `cause.context.debug`, which a log prints as `[Object]`. `describeError` (`src/progress.ts`) adds the error code, the debug field and the query to the log (never to the page); it is used for the logs of the batches, the scan and the issue indexing.
+
+The **Index now** button starts the same scan as the hourly trigger (`startIndexing`, administrators only), so nobody has to wait for the next hour; the progress below then updates with the events of the job.
+
+The admin page shows the progress of the catch-up job: **indexed** (screenshots of the window in `image_index`), **waiting** and **failed** (`index_task`), as a progress bar and a status (Scanning / Indexing / Up to date).
+
+- The page loads a **snapshot from the tables** at once (`getProgress`), so it is right even when no event arrives.
+- The jobs (`discoverConsumer`, `indexBatchConsumer`) send a `{ type: "admin" }` event with **`@forge/realtime`** (`publishGlobal`, in `src/progress.ts`) when a scan starts and ends and after every batch. The event carries **no data**, it only says that the state changed; the page subscribes with `realtime.subscribeGlobal`, and on the event it asks `getProgress` for the state again.
+- **Signed channel, administrators only.** Subscribing needs a token, and `getRealtimeToken` issues one (subscribe-only, short-lived, renewed by the page before it expires) only to a caller with the Jira `ADMINISTER` permission. The jobs publish with a publish-only token. Forge delivers an event only when the claims of the publisher's token and of the subscriber's token match exactly, so both are signed with the same claims (`{ scope: "admin" }`, one constant in `src/progress.ts`). The event holds nothing anyway, and the state itself comes from `getProgress`, which is for administrators only.
+- There is **no polling**: the page reads the state at first and again on every event. The jobs send an event when a scan starts and ends and after every batch, so it arrives during the progress. The label next to the status says whether it is _Live_ (an event has arrived), _Connected_ (subscribed, nothing yet) or _Not connected_ (no token or no subscription; reload the page). In the job logs, `Notified the admin page: nobody was listening` means no page was subscribed at that moment (Forge gives no event id then): normal while the page is closed.
+
+## Permissions (scopes)
+
+Declared in `manifest.yml` under `permissions.scopes`. The app asks for nothing else, and no data leaves Atlassian (no `external` egress).
+
+| Scope                  | Why it is needed                                                                                                                                                                                                                                                                                                                         |
+| ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `read:jira-work`       | Reads the issue data through the Jira REST API: the list of attachments (`fields=attachment`) to index and show, the summary and status of a matched issue (loaded as the viewing user, so issues they cannot see are dropped), the existing issue links, and the `mypermissions` check that only Jira administrators can save settings. |
+| `write:jira-work`      | Creates the `Relates` issue link when the user clicks **Link as related** (`POST /rest/api/3/issueLink`). It is the only write the app does in Jira.                                                                                                                                                                                     |
+| `read:attachment:jira` | Downloads the PNG content of attachments (`/attachment/content/{id}`): as the app for background OCR indexing, and as the user for anything shown in the panel, so Jira enforces permissions.                                                                                                                                            |
+| `storage:app`          | Forge key-value storage (`@forge/kvs`) for the admin setting (look-back window). The OCR text and vectors are stored in Forge SQL, which needs no scope.                                                                                                                                                                                 |
 
 ## Limitations
 
