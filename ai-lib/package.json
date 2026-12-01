@@ -11,11 +11,11 @@
     "build:x86_64": "vite build --mode production:x86_64 && ORT_ARCH=x64 node build-worker.mjs"
   },
   "dependencies": {
-    "@huggingface/transformers": "^4.3.1",
+    "@huggingface/transformers": "^4.3.2",
     "tesseract.js": "^7.0.0"
   },
   "devDependencies": {
     "esbuild": "^0.28.2",
-    "vite": "^8.3.4"
+    "vite": "^8.4.0"
   }
 }
