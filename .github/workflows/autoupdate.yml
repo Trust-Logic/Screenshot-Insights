@@ -1,0 +1,114 @@
+name: Dependency autoupdate (every 6h)
+
+on:
+  schedule:
+    # Every 6 hours at the top of the hour (00:00, 06:00, 12:00, 18:00 UTC)
+    - cron: "0 */6 * * *"
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: autoupdate
+  cancel-in-progress: true
+
+jobs:
+  autoupdate:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+      issues: write
+    timeout-minutes: 60
+    env:
+      HUSKY: "0" # no git hooks in CI
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+          # a PAT, not GITHUB_TOKEN: pushes and PRs made with GITHUB_TOKEN do not start the CI
+          token: ${{ secrets.AUTOUPDATE_PAT }}
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24.x
+          cache: "npm"
+
+      - name: Install ncu globally (pinned, no install scripts)
+        run: npm install -g --ignore-scripts npm-check-updates@18.0.2
+
+      - name: Configure git as PR author
+        run: |
+          git config user.name "Vasyl Zakharchenko"
+          git config user.email "vaszakharchenko@gmail.com"
+
+      - name: Ensure label exists
+        env:
+          GH_TOKEN: ${{ secrets.AUTOUPDATE_PAT }}
+        run: |
+          gh label create dependencies_updated \
+            --color "0E8A16" \
+            --description "Automated dependency updates" \
+            --force
+
+      - name: Close existing autoupdate PRs and delete their branches
+        env:
+          GH_TOKEN: ${{ secrets.AUTOUPDATE_PAT }}
+        run: |
+          prs=$(gh pr list --label dependencies_updated --state open --json number --jq '.[].number')
+          for pr in $prs; do
+            echo "Closing PR #$pr"
+            gh pr close "$pr" --delete-branch --comment "Superseded by the latest autoupdate run."
+          done
+
+          # branches that were pushed but never got a PR (a failed earlier run)
+          orphans=$(gh api -X GET repos/${{ github.repository }}/branches \
+            --paginate --jq '.[].name' | grep '^dependencies/auto-' || true)
+          for b in $orphans; do
+            echo "Deleting orphan branch $b"
+            git push origin --delete "$b" || true
+          done
+
+      - name: Run autoupdate.sh
+        run: ./autoupdate.sh
+
+      - name: Detect changes
+        id: changes
+        run: |
+          if git diff --cached --quiet && git diff --quiet; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            echo "Nothing to update."
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Create branch, commit, push, open PR
+        if: steps.changes.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.AUTOUPDATE_PAT }}
+        run: |
+          STAMP=$(date -u +%Y-%m-%d-%H%M)
+          BRANCH="dependencies/auto-${STAMP}"
+
+          git checkout -b "$BRANCH"
+          # only the package files: the checks above may have produced other files
+          git add package.json package-lock.json ai-lib/package.json ai-lib/package-lock.json \
+            static/ui/package.json static/ui/package-lock.json
+          if git diff --cached --quiet; then
+            echo "Nothing staged to commit. Exiting cleanly."
+            exit 0
+          fi
+
+          git commit -m "chore(deps): autoupdate ${STAMP}"
+          git push -u origin "$BRANCH" --force
+
+          gh pr create \
+            --base main \
+            --head "$BRANCH" \
+            --title "chore(deps): autoupdate ${STAMP}" \
+            --body "Automated dependency update from \`.github/workflows/autoupdate.yml\`. It is merged automatically once the checks pass." \
+            --label dependencies_updated

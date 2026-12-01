@@ -1,0 +1,27 @@
+name: Auto-merge dependencies
+
+on:
+  pull_request:
+    types:
+      - opened
+      - synchronize
+      - reopened
+      - labeled
+
+permissions:
+  contents: read
+
+jobs:
+  enable-automerge:
+    runs-on: ubuntu-latest
+    permissions:
+      pull-requests: write
+      contents: write
+    # PRs of the dependency autoupdate (label set by autoupdate.yml)
+    if: contains(github.event.pull_request.labels.*.name, 'dependencies_updated')
+    steps:
+      - name: Enable auto-merge for the PR
+        run: gh pr merge --auto --merge "$PR_URL"
+        env:
+          PR_URL: ${{ github.event.pull_request.html_url }}
+          GH_TOKEN: ${{ secrets.AUTOUPDATE_PAT }}
