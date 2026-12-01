@@ -2,10 +2,11 @@
 
 > Codegeist project.
 
-A Jira Forge app that works with **screenshots attached to issues**. It does two things:
+A Jira Forge app that works with **screenshots attached to issues**. It does three things:
 
 1. **Similar screenshots** – finds attachments in _other_ issues that show the same screen, a crop of it, or the same error text.
 2. **Screenshot search** – a global page that finds screenshots by typed words or by uploading a screenshot.
+3. **A bridge for Rovo and MCP** – the same search is available to Rovo agents and other MCP clients as two tools, so they can work with the screenshots of the customer's issues, which they cannot read themselves (see [Rovo](#rovo-agent-skills-mcp)).
 
 Everything runs inside Forge: OCR (`tesseract.js`), sentence embeddings (`all-MiniLM-L6-v2` via ONNX) and the storage/vector search (**Forge SQL + TiDB `VECTOR`** through `forge-sql-orm` and Drizzle).
 
@@ -48,6 +49,39 @@ Issue events can be missed (the app was installed later, a function failed), so 
 - **Image** – the uploaded screenshot (≤ 6 MB) is OCR'd and matched exactly like an indexed image (whole text + quarters).
 
 ### Rovo (agent, skills, MCP)
+
+**The app is a bridge between Rovo / MCP and the customer's data.** Screenshots are pixels: neither Rovo nor an MCP client can search them. The app reads and indexes them inside Forge, and offers the result as tools. The split of work is the point:
+
+- **Rovo or the MCP client brings the context**: what the user asks (an issue key, some words from a screen) and the conversation around it. It also words the final reply.
+- **The app decides what comes out**: which screenshots match (the same thresholds and rules as the panel and the search page), which issues the user may see, how many are returned and which facts go with each (link, status, similarity, why it matches). The model does not get raw data to pick from, so it cannot show a weaker match or an issue the user cannot open, and it is told to add nothing that the tools did not return.
+
+So an answer in the chat, in the issue panel and on the search page is the same result, whoever asks.
+
+Who does what in one question ("is PROJ-1 a duplicate?"):
+
+```
+ user ──question──▶ Rovo (the model)                      the app (Forge function, src/agent.ts)
+                    1. understands the question
+                    2. picks the skill and the action,
+                       from their descriptions
+                    3. takes the input from the text
+                       (issue key / words)     ──call──▶  4. checks that the user can see the issue
+                                                          5. searches the index (vectors + words)
+                                                          6. applies the match rules, ranks, cuts
+                                                          7. returns a short, final list
+                    8. words the reply from the list ◀──result──
+ user ◀──answer──── (nothing added, nothing dropped)
+```
+
+Mechanically this is an ordinary `action` (and `rovo:mcp` tool): there is no special Rovo feature behind it. The difference is how much the action does:
+
+|                          | A typical action                                                | This app                                                                                                    |
+| ------------------------ | --------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| What it is               | A thin wrapper over an API (Jira, a third party): fetch records | The search itself, over data the app builds (OCR text and vectors in Forge SQL)                             |
+| What it returns          | Raw records; the model filters, compares and ranks them         | The final ranked list; the model only words it                                                              |
+| Who decides what matches | The model, by its prompt, so it varies from run to run          | Code with fixed thresholds, covered by tests, the same as in the panel                                      |
+| Who enforces permissions | Often the prompt ("do not show private issues")                 | Code: every issue is loaded as the asking user, and one they cannot see is dropped before the model sees it |
+| Work a model cannot do   | None needed                                                     | OCR of pixels, embeddings and cosine search, which cannot be done in a prompt                               |
 
 Four modules of `manifest.yml` work together. The two **actions** (`action`) are the one piece of code; the agent, the skills and the MCP server are ways to reach them.
 
