@@ -50,6 +50,13 @@ async function toJpegBase64(file: Blob): Promise<string> {
   return canvas.toDataURL("image/jpeg", 0.88).split(",")[1];
 }
 
+/**
+ * The preview is a `blob:` address that the browser made for the file the user chose. Anything
+ * else (a text that is not such an address) is never put into the page.
+ */
+const previewSource = (url: string | undefined): string | undefined =>
+  url !== undefined && /^blob:[\w.:/-]+$/i.test(url) ? url : undefined;
+
 const Snippet = ({ text, words }: { text: string; words: string[] }) => {
   const valid = words.filter((w) => w.length > 1);
   if (valid.length === 0) return <>{text}</>;
@@ -114,6 +121,14 @@ export const SearchPage = () => {
   const [mode, setMode] = useState<"text" | "image">();
   const [preview, setPreview] = useState<string>();
   const fileInput = useRef<HTMLInputElement>(null);
+
+  // the browser keeps a file for every address it made: release it when the preview changes
+  useEffect(
+    () => () => {
+      if (preview) URL.revokeObjectURL(preview);
+    },
+    [preview],
+  );
 
   const run = async (kind: "text" | "image", request: () => Promise<SearchResponse>) => {
     setBusy(true);
@@ -225,9 +240,13 @@ export const SearchPage = () => {
                 }}
               />
             </Inline>
-            {preview && (
+            {previewSource(preview) && (
               <Box paddingBlockStart="space.100">
-                <img alt="Query screenshot" src={preview} style={{ maxHeight: 120 }} />
+                <img
+                  alt="Query screenshot"
+                  src={previewSource(preview)}
+                  style={{ maxHeight: 120 }}
+                />
               </Box>
             )}
           </Box>

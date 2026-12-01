@@ -56,6 +56,7 @@ beforeEach(() => {
       }) as unknown as CanvasRenderingContext2D,
   );
   URL.createObjectURL = vi.fn(() => "blob:preview");
+  URL.revokeObjectURL = vi.fn();
 });
 
 describe("SearchPage: search by words", () => {
@@ -163,6 +164,36 @@ describe("SearchPage: search by a screenshot", () => {
     expect(bridge.invoke).toHaveBeenCalledWith("searchImage", { imageBase64: "2000x500" });
     expect(await screen.findByText("KEY-1 · Dashboard fails to load")).toBeInTheDocument();
     expect(screen.getByAltText("Query screenshot")).toHaveAttribute("src", "blob:preview");
+  });
+
+  it("releases the preview when another search replaces it", async () => {
+    const user = userEvent.setup();
+    URL.createObjectURL = vi.fn().mockReturnValueOnce("blob:first").mockReturnValue("blob:second");
+    render(<SearchPage />);
+    await user.upload(fileInput(), image());
+    await screen.findByText("KEY-1 · Dashboard fails to load");
+    expect(URL.revokeObjectURL).not.toHaveBeenCalled();
+    await user.upload(fileInput(), image());
+    await waitFor(() => expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:first"));
+    expect(screen.getByAltText("Query screenshot")).toHaveAttribute("src", "blob:second");
+  });
+
+  it("releases the preview when the page is closed", async () => {
+    const user = userEvent.setup();
+    const { unmount } = render(<SearchPage />);
+    await user.upload(fileInput(), image());
+    await screen.findByAltText("Query screenshot");
+    unmount();
+    expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:preview");
+  });
+
+  it("never puts an address that is not a blob into the page", async () => {
+    const user = userEvent.setup();
+    URL.createObjectURL = vi.fn(() => 'javascript:alert(1)" onerror="x');
+    render(<SearchPage />);
+    await user.upload(fileInput(), image());
+    await screen.findByText("KEY-1 · Dashboard fails to load");
+    expect(screen.queryByAltText("Query screenshot")).not.toBeInTheDocument();
   });
 
   it("does not scale up a small screenshot", async () => {
