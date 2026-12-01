@@ -1,0 +1,99 @@
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { describe, expect, it } from "vitest";
+import { parse } from "yaml";
+
+const root = path.resolve(__dirname, "..");
+const read = (file: string) => readFileSync(path.join(root, file), "utf8");
+
+interface Manifest {
+  modules: Record<string, Record<string, unknown>[]>;
+  app: { rovo: { tag: string; description: string; keywords: string[] } };
+}
+const manifest = parse(read("manifest.yml")) as Manifest;
+const keys = (module: string) => (manifest.modules[module] ?? []).map((m) => m.key);
+const functions = keys("function");
+
+describe("the Rovo modules of the manifest", () => {
+  const agent = manifest.modules["rovo:agent"][0] as {
+    name: string;
+    actions: string[];
+    skills: string[];
+  };
+  const skills = manifest.modules["rovo:skill"] as {
+    key: string;
+    source: { dir: string };
+    dependencies?: { tools: string[] };
+  }[];
+  const mcp = manifest.modules["rovo:mcp"][0] as { name: string; tools: string[] };
+
+  it("has an agent whose actions and skills exist", () => {
+    expect(agent.name.length).toBeLessThanOrEqual(30);
+    for (const action of agent.actions) expect(keys("action")).toContain(action);
+    for (const key of agent.skills) expect(keys("rovo:skill")).toContain(key);
+  });
+
+  it("has actions that run existing functions, with a description and inputs", () => {
+    for (const action of manifest.modules.action as {
+      key: string;
+      function: string;
+      actionVerb: string;
+      description: string;
+      inputs: Record<string, { title: string; type: string }>;
+    }[]) {
+      expect(functions).toContain(action.function);
+      expect(action.key.length).toBeLessThan(64);
+      expect(action.actionVerb).toBe("GET"); // the actions only read
+      expect(action.description.length).toBeGreaterThan(20);
+      expect(Object.keys(action.inputs).length).toBeGreaterThan(0);
+    }
+  });
+
+  it("exposes the same actions as MCP tools, with a short name", () => {
+    expect(mcp.name.length).toBeLessThanOrEqual(30);
+    expect([...mcp.tools].sort()).toEqual([...agent.actions].sort());
+    expect(manifest.modules["rovo:mcp"]).toHaveLength(1);
+  });
+
+  it("describes the app for Rovo within the limits", () => {
+    const { tag, description, keywords } = manifest.app.rovo;
+    expect(tag.length).toBeLessThanOrEqual(8);
+    expect(description.length).toBeLessThanOrEqual(100);
+    expect(keywords.join("").length).toBeLessThanOrEqual(50);
+  });
+
+  describe.each(skills)("the skill $key", (skill) => {
+    const text = read(path.join(skill.source.dir, "SKILL.md"));
+    const [, front, body] = /^---\n([\s\S]*?)\n---\n([\s\S]*)$/.exec(text) ?? [];
+    const meta = parse(front) as { name: string; description: string; "allowed-tools"?: string };
+
+    it("is in a directory named like the skill", () => {
+      expect(meta.name).toBe(path.basename(skill.source.dir));
+      expect(meta.name.length).toBeLessThanOrEqual(55);
+      expect(skill.key).toBe(meta.name);
+    });
+
+    it("has a description the agent can choose it by", () => {
+      expect(meta.description.length).toBeGreaterThanOrEqual(50);
+      expect(meta.description.length).toBeLessThanOrEqual(1024);
+    });
+
+    it("is short enough", () => {
+      expect(body.split("\n").length).toBeLessThanOrEqual(500);
+    });
+
+    it("allows exactly the actions it depends on, and the agent has them", () => {
+      const tools = skill.dependencies?.tools ?? [];
+      const allowed = (meta["allowed-tools"] ?? "").split(/\s+/).filter(Boolean);
+      expect([...allowed].sort()).toEqual([...tools].sort());
+      for (const tool of tools) {
+        expect(agent.actions).toContain(tool);
+        expect(body).toContain(`\`${tool}\``);
+      }
+    });
+
+    it("is used by the agent", () => {
+      expect(agent.skills).toContain(skill.key);
+    });
+  });
+});

@@ -3,7 +3,11 @@ import { createEvent, fireEvent, render, screen, waitFor } from "@testing-librar
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const bridge = vi.hoisted(() => ({ invoke: vi.fn(), router: { navigate: vi.fn() } }));
+const bridge = vi.hoisted(() => ({
+  invoke: vi.fn(),
+  router: { navigate: vi.fn() },
+  rovo: { isEnabled: vi.fn(), open: vi.fn() },
+}));
 vi.mock("@forge/bridge", () => bridge);
 
 import { SearchPage } from "../src/SearchPage";
@@ -30,6 +34,8 @@ const fileInput = () => document.querySelector('input[type="file"]') as HTMLInpu
 beforeEach(() => {
   response = () => ({ results: [hit()] });
   bridge.router.navigate.mockReset();
+  bridge.rovo.isEnabled.mockReset().mockResolvedValue(false);
+  bridge.rovo.open.mockReset().mockResolvedValue(undefined);
   bridge.invoke.mockReset().mockImplementation(async () => response());
 
   // jsdom has no image decoding or canvas: a 4000 x 1000 screenshot on a canvas that records itself
@@ -50,6 +56,7 @@ beforeEach(() => {
       }) as unknown as CanvasRenderingContext2D,
   );
   URL.createObjectURL = vi.fn(() => "blob:preview");
+  URL.revokeObjectURL = vi.fn();
 });
 
 describe("SearchPage: search by words", () => {
@@ -159,6 +166,36 @@ describe("SearchPage: search by a screenshot", () => {
     expect(screen.getByAltText("Query screenshot")).toHaveAttribute("src", "blob:preview");
   });
 
+  it("releases the preview when another search replaces it", async () => {
+    const user = userEvent.setup();
+    URL.createObjectURL = vi.fn().mockReturnValueOnce("blob:first").mockReturnValue("blob:second");
+    render(<SearchPage />);
+    await user.upload(fileInput(), image());
+    await screen.findByText("KEY-1 · Dashboard fails to load");
+    expect(URL.revokeObjectURL).not.toHaveBeenCalled();
+    await user.upload(fileInput(), image());
+    await waitFor(() => expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:first"));
+    expect(screen.getByAltText("Query screenshot")).toHaveAttribute("src", "blob:second");
+  });
+
+  it("releases the preview when the page is closed", async () => {
+    const user = userEvent.setup();
+    const { unmount } = render(<SearchPage />);
+    await user.upload(fileInput(), image());
+    await screen.findByAltText("Query screenshot");
+    unmount();
+    expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:preview");
+  });
+
+  it("never puts an address that is not a blob into the page", async () => {
+    const user = userEvent.setup();
+    URL.createObjectURL = vi.fn(() => 'javascript:alert(1)" onerror="x');
+    render(<SearchPage />);
+    await user.upload(fileInput(), image());
+    await screen.findByText("KEY-1 · Dashboard fails to load");
+    expect(screen.queryByAltText("Query screenshot")).not.toBeInTheDocument();
+  });
+
   it("does not scale up a small screenshot", async () => {
     const user = userEvent.setup();
     vi.stubGlobal(
@@ -251,5 +288,53 @@ describe("SearchPage: search by a screenshot", () => {
     await user.upload(fileInput(), image());
     await screen.findByText("KEY-1 · Dashboard fails to load");
     expect(document.querySelectorAll("mark")).toHaveLength(0);
+  });
+});
+
+describe("SearchPage: Ask Rovo", () => {
+  const input = () => screen.getByPlaceholderText(/failed to load dashboard/);
+
+  it("asks the agent about the searched words, not about what is typed later", async () => {
+    bridge.rovo.isEnabled.mockResolvedValue(true);
+    const user = userEvent.setup();
+    render(<SearchPage />);
+    await user.type(input(), "  invalid JQL  ");
+    await user.click(screen.getByRole("button", { name: "Search" }));
+    await screen.findByText("KEY-1 · Dashboard fails to load");
+    await user.type(input(), " more");
+    await user.click(await screen.findByRole("button", { name: "Ask Rovo" }));
+    expect(bridge.rovo.open).toHaveBeenCalledWith({
+      type: "forge",
+      agentKey: "screenshot-insights-agent",
+      agentName: "Screenshot Insights",
+      prompt: 'Which issues have a screenshot with the text "invalid JQL"?',
+    });
+  });
+
+  it("is also there when nothing was found", async () => {
+    bridge.rovo.isEnabled.mockResolvedValue(true);
+    response = () => ({ results: [] });
+    const user = userEvent.setup();
+    render(<SearchPage />);
+    await user.type(input(), "nothing{Enter}");
+    await screen.findByText("Nothing found");
+    expect(await screen.findByRole("button", { name: "Ask Rovo" })).toBeInTheDocument();
+  });
+
+  it("is not there when Rovo is not enabled", async () => {
+    const user = userEvent.setup();
+    render(<SearchPage />);
+    await user.type(input(), "dashboard{Enter}");
+    await screen.findByText("KEY-1 · Dashboard fails to load");
+    expect(screen.queryByRole("button", { name: "Ask Rovo" })).not.toBeInTheDocument();
+  });
+
+  it("is not there for a search by screenshot", async () => {
+    bridge.rovo.isEnabled.mockResolvedValue(true);
+    const user = userEvent.setup();
+    render(<SearchPage />);
+    await user.upload(fileInput(), image());
+    await screen.findByText("KEY-1 · Dashboard fails to load");
+    expect(screen.queryByRole("button", { name: "Ask Rovo" })).not.toBeInTheDocument();
   });
 });

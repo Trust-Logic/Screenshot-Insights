@@ -526,3 +526,12 @@ describe("triggers and consumers", () => {
     expect(mocks.applySchemaMigrations).toHaveBeenCalledOnce();
   });
 });
+
+describe("Rovo agent handlers", () => {
+  it("exposes the actions as handlers", async () => {
+    const { handlerAgentSearch, handlerAgentSimilar } = await import("../src/index");
+    const agent = await import("../src/agent");
+    expect(handlerAgentSimilar).toBe(agent.findSimilarIssuesAction);
+    expect(handlerAgentSearch).toBe(agent.searchIssuesByTextAction);
+  });
+});

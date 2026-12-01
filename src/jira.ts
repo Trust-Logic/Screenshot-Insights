@@ -94,3 +94,15 @@ export async function searchIssuesWithAttachments(
     nextPageToken: body.nextPageToken,
   };
 }
+
+/** The address of the Jira site (for links in answers), without a trailing slash; "" if unknown. */
+export async function fetchBaseUrl(): Promise<string> {
+  try {
+    const response = await api.asUser().requestJira(route`/rest/api/3/serverInfo`);
+    if (!response.ok) return "";
+    const body = (await response.json()) as { baseUrl?: string };
+    return (body.baseUrl ?? "").replace(/\/+$/, "");
+  } catch {
+    return "";
+  }
+}

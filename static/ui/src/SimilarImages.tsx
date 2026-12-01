@@ -6,7 +6,8 @@ import Button from "@atlaskit/button/new";
 import Lozenge from "@atlaskit/lozenge";
 import { Inline, Stack } from "@atlaskit/primitives/compiled";
 import { Muted, Note, ResultBox } from "./ui";
-import { router } from "@forge/bridge";
+import { router, view } from "@forge/bridge";
+import { AskRovo } from "./AskRovo";
 import { call } from "./api";
 import { useRealtimeRefresh } from "./useRealtimeRefresh";
 
@@ -89,6 +90,18 @@ const MatchCard = ({ match, onLinked }: { match: SimilarMatch; onLinked: () => v
   );
 };
 
+/** The question for the agent: about this issue, when its key can be read from the context. */
+async function rovoPrompt(): Promise<string> {
+  let key: string | undefined;
+  try {
+    const context = (await view.getContext()) as { extension?: { issue?: { key?: string } } };
+    key = context.extension?.issue?.key;
+  } catch {
+    key = undefined;
+  }
+  return `Find issues with screenshots similar to the screenshots of ${key ?? "this issue"}`;
+}
+
 export const SimilarImages = () => {
   const [result, setResult] = useState<SimilarResult>();
   const [error, setError] = useState<string>();
@@ -167,6 +180,9 @@ export const SimilarImages = () => {
       {result.pending === 0 && result.matches.length === 0 && (
         <Note title="No similar screenshots">No similar screenshots found in other issues.</Note>
       )}
+      <Inline>
+        <AskRovo getPrompt={rovoPrompt} />
+      </Inline>
     </Stack>
   );
 };

@@ -25,6 +25,69 @@ modules:
       resolver:
         function: adminResolver
       title: Screenshot Insights
+  rovo:agent:
+    - key: screenshot-insights-agent
+      name: Screenshot Insights
+      description: Finds Jira issues that have screenshots like the ones you describe or like the ones of another issue.
+      prompt: |
+        You help people find Jira issues by what is on their screenshots: duplicates, regressions and
+        earlier reports of the same problem. Be brief and factual. Follow the skill
+        find-duplicate-screenshots for which action to use and how to answer, and use only what the
+        actions return. For questions about the app itself (what it does, how to use it, why a
+        screenshot is missing) follow the skill screenshot-insights-help.
+      conversationStarters:
+        - Find issues similar to this one
+        - Have we seen this error on a screenshot before?
+        - Which issues have a screenshot with the text "502 Bad Gateway"?
+        - How does Screenshot Insights work?
+      actions:
+        - find-similar-issues
+        - search-issues-by-text
+      skills:
+        - find-duplicate-screenshots
+        - screenshot-insights-help
+  # The same two actions as tools of an MCP server: Rovo Studio agents can add them, and an
+  # administrator can let other MCP clients use them (Atlassian Administration > Connected apps).
+  rovo:mcp:
+    - key: screenshot-insights-mcp
+      name: Screenshot Insights
+      tools:
+        - find-similar-issues
+        - search-issues-by-text
+  rovo:skill:
+    - key: screenshot-insights-help
+      source:
+        dir: skills/screenshot-insights-help
+    - key: find-duplicate-screenshots
+      source:
+        dir: skills/find-duplicate-screenshots
+      dependencies:
+        tools:
+          - find-similar-issues
+          - search-issues-by-text
+  action:
+    - key: find-similar-issues
+      name: Find similar issues
+      function: agentFindSimilar
+      actionVerb: GET
+      description: Finds issues whose screenshots look like the screenshots of the given issue (same screen, same error text).
+      inputs:
+        issueKey:
+          title: Issue key
+          type: string
+          required: true
+          description: The key of the issue whose screenshots are compared, for example PROJ-123.
+    - key: search-issues-by-text
+      name: Search issues by screenshot text
+      function: agentSearch
+      actionVerb: GET
+      description: Finds issues that have a screenshot containing the given words, for example an error message or a screen title.
+      inputs:
+        query:
+          title: Words to look for
+          type: string
+          required: true
+          description: The words that can be seen on the screenshot, for example "502 Bad Gateway".
   trigger:
     - key: index-images-on-issue-event
       function: onIssueEvent
@@ -84,6 +147,12 @@ modules:
     # global page: embeddings + OCR of the query
     - key: searchResolver
       handler: index.handlerSearch
+    # Rovo action: similar issues of an issue (reads the index, no models)
+    - key: agentFindSimilar
+      handler: index.handlerAgentSimilar
+    # Rovo action: search by words (embeds the query, so the models are loaded)
+    - key: agentSearch
+      handler: index.handlerAgentSearch
     # admin / configure page: reads and saves the settings
     - key: adminResolver
       handler: index.handlerAdmin
@@ -115,6 +184,15 @@ resources:
     tunnel:
       port: 3099
 app:
+  # required for an app with a rovo:mcp module (tag up to 8 characters, description up to 100,
+  # keywords up to 50 characters in all)
+  rovo:
+    tag: shotins
+    description: Finds Jira issues by what is on their screenshots (OCR and vector search)
+    keywords:
+      - screenshots
+      - similar-issues
+      - ocr
   runtime:
     name: nodejs24.x
     architecture: arm64
