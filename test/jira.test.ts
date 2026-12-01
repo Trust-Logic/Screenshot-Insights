@@ -11,6 +11,7 @@ vi.mock("@forge/api", async (importActual) => {
 import {
   downloadAttachment,
   fetchAttachments,
+  fetchBaseUrl,
   fetchIssueSummary,
   JiraAttachment,
   MAX_ATTACHMENT_BYTES,
@@ -150,5 +151,29 @@ describe("searchIssuesWithAttachments", () => {
     await expect(searchIssuesWithAttachments(new Date())).rejects.toThrow(
       "Failed to search issues: 400",
     );
+  });
+});
+
+describe("fetchBaseUrl", () => {
+  it("returns the site address without a trailing slash, as the user", async () => {
+    api.requestJira.mockResolvedValue(ok({ baseUrl: "https://site.atlassian.net/" }));
+    expect(await fetchBaseUrl()).toBe("https://site.atlassian.net");
+    expect(api.asUser).toHaveBeenCalled();
+    expect(requested()).toBe("/rest/api/3/serverInfo");
+  });
+
+  it("returns an empty text when the address is not in the answer", async () => {
+    api.requestJira.mockResolvedValue(ok({}));
+    expect(await fetchBaseUrl()).toBe("");
+  });
+
+  it("returns an empty text when Jira refuses", async () => {
+    api.requestJira.mockResolvedValue(fail(403));
+    expect(await fetchBaseUrl()).toBe("");
+  });
+
+  it("returns an empty text when the request fails", async () => {
+    api.requestJira.mockRejectedValue(new Error("network"));
+    expect(await fetchBaseUrl()).toBe("");
   });
 });

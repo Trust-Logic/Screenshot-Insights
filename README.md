@@ -47,6 +47,41 @@ Issue events can be missed (the app was installed later, a function failed), so 
 - **Text** – SQL `LIKE` on the stored OCR text + semantic search over the vectors, fused with **Reciprocal Rank Fusion**.
 - **Image** – the uploaded screenshot (≤ 6 MB) is OCR'd and matched exactly like an indexed image (whole text + quarters).
 
+### Rovo (agent, skills, MCP)
+
+Four modules of `manifest.yml` work together. The two **actions** (`action`) are the one piece of code; the agent, the skills and the MCP server are ways to reach them.
+
+```
+rovo:agent  ──uses──▶  rovo:skill (instructions)  ──depend on──▶  action (code, src/agent.ts)
+rovo:mcp    ──────────────────────────exposes as tools──────────▶  action
+```
+
+**Actions** (`src/agent.ts`). They answer with issues, not images: a Rovo answer is text, so every issue comes as its key, a link, summary, status and why it matches.
+
+| Action                  | Input      | What it returns                                                                                                                                                                                                                                                                                         |
+| ----------------------- | ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `find-similar-issues`   | `issueKey` | The same search and rule as the issue panel (`findSimilarMatches`, `src/similar.ts`): up to 3 issues with the similarity, the verdict (same screen / similar / same error text), the screenshots compared and whether the issues are linked; also how many screenshots of the issue are not indexed yet |
+| `search-issues-by-text` | `query`    | The same search as the global page (`searchByText`): the best screenshot of each issue, at most 10 issues, with the text found on it                                                                                                                                                                    |
+
+Both only read (`actionVerb: GET`). Every issue is loaded as the user who asks, so issues the user cannot see never appear, and a failure comes back as a short message with no details (they are in the log). The text search embeds the query, so it runs in its own function, apart from the one that only reads the index.
+
+**Agent** (`rovo:agent`, key `screenshot-insights-agent`). Answers in the Rovo chat. Its prompt only sets the role and tone; it lists the two actions, the two skills and some conversation starters. An **Ask Rovo** button (`static/ui/src/AskRovo.tsx`) in the issue panel and under the results of a text search opens the chat with this agent and a ready question (`rovo.open` of `@forge/bridge`). It is shown only when Rovo is enabled for the site (`rovo.isEnabled`) and the page can open the chat.
+
+**Skills** (`rovo:skill`, in preview). A skill is a directory with a `SKILL.md` (a short frontmatter with `name` and `description`, then instructions). The agent chooses a skill by its description, so there is nothing to call by name. Skills add no scopes.
+
+| Skill                        | File                                         | What it holds                                                                                                                                                                                        |
+| ---------------------------- | -------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `find-duplicate-screenshots` | `skills/find-duplicate-screenshots/SKILL.md` | Which action to use (by an issue key or by words from a screen), how to answer, what to say when the answer is empty or incomplete, and what never to do (invent issues, call two issues duplicates) |
+| `screenshot-insights-help`   | `skills/screenshot-insights-help/SKILL.md`   | The help: what the app does, where to use it, how to read a match, why a screenshot may be missing (PNG, 8 MB, English, look-back window), privacy                                                   |
+
+A skill that uses actions lists them in `dependencies.tools` and in `allowed-tools`. The help is plain text, so when behaviour changes (formats, limits, window) update it together with this README. `test/manifest.test.ts` checks that the manifest and the skills agree (names, descriptions, tools, the agent using them).
+
+**MCP server** (`rovo:mcp`, in preview, one per app). It exposes the same two actions as MCP tools, so no extra code. `app.rovo` (tag, description, keywords) in `manifest.yml` is required with it and describes the app to Rovo.
+
+- **Rovo Studio agents** can add the tools: Agent → Tools → Add tools → Connected apps.
+- **Other MCP clients** (Claude, Cursor, …) are off by default. A site administrator first allows them in Atlassian Administration (Apps → Sites → the site → Connected apps). The client then connects to `https://mcp.atlassian.com/forge/<app id>`, where the id is the one in `app.id` of `manifest.yml` without `ari:cloud:ecosystem::app/`. For example: `claude mcp add --transport http screenshot-insights https://mcp.atlassian.com/forge/<app id>`.
+- The client signs in with OAuth and chooses the site; the tools run with that user's own permissions, so the visibility rule above holds. Only data of the site where the app is installed is reachable.
+
 ## Architecture notes
 
 The memory limits of Forge functions drive the layout. One bundle, several functions (`manifest.yml`):
@@ -106,6 +141,8 @@ manifest.yml            Forge modules, functions, SQL, extraFiles
 src/
   index.ts              resolvers, queue consumer, trigger, debug helper
   sync.ts               hourly scan: discover -> index tasks -> batches
+  similar.ts            similar issues of an issue (the panel and the Rovo action)
+  agent.ts              Rovo agent actions (similar issues, search by text)
   related.ts            tells the panels of the issues a new screenshot concerns (realtime)
   indexer.ts            OCR + embeddings -> image_index / image_chunk
   candidates.ts         candidates for similar images (vector search + re-scoring input)
@@ -119,6 +156,7 @@ src/
 ai-lib/                 sidecar bundle: transformers.js (ONNX) + tesseract.js
 models/                 all-MiniLM-L6-v2 (local, no network access at runtime)
 ocr-data/               eng.traineddata
+skills/                 Rovo skills (SKILL.md): how to use the actions, the app help
 static/ui/               Custom UI (React + Atlaskit + Vite)
 ```
 

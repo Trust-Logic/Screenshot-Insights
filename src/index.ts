@@ -5,34 +5,33 @@ import Resolver, { Request } from "@forge/resolver";
 import api, { route } from "@forge/api";
 import { Queue } from "@forge/events";
 import { applySchemaMigrations, dropSchemaMigrations } from "forge-sql-orm";
-import { eq, inArray, sql } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import migration from "./migration";
 import { forgeSQL } from "./db";
 import { findCandidates } from "./candidates";
 import { imageIndex } from "./entities";
-import { fetchAttachments, fetchIssueSummary, MAX_ATTACHMENT_BYTES, pngAttachments } from "./jira";
+import { fetchIssueSummary } from "./jira";
 import { indexIssue } from "./indexer";
 import {
   getWindowMonths,
   isWindowOption,
   setWindowMonths,
   WINDOW_MONTH_OPTIONS,
-  createdSince,
   getWindowCutoff,
 } from "./settings";
 import { signIssueSubscribeToken } from "./issueEvents";
 import { describeError, getProgress, publishProgress, signSubscribeToken } from "./progress";
 import { discover, indexBatch, startDiscovery } from "./sync";
+import { findSimilarIssuesAction, searchIssuesByTextAction } from "./agent";
+import { findSimilarMatches, SimilarResult } from "./similar";
 import { searchByImage, searchByText } from "./search";
-import { compareIndexed, cosine, IndexedText, isRelevantMatch, StoredMatch } from "./textDiff";
+import { compareIndexed, cosine } from "./textDiff";
 
 // Several Forge functions share this bundle so that their memory stays separate:
 //  - `handler` (resolver): SQL reads, never loads the AI models;
 //  - `handlerIssueEvent` queues an issue, `handlerIndexQueue` does OCR + embeddings and writes the index.
 const resolver = new Resolver();
 
-const MAX_MATCHES = 3;
-const MAX_WORDS = 12;
 const INDEX_QUEUE = "index-queue";
 
 type IssueContext = { extension?: { issue?: { key?: string } } };
@@ -45,133 +44,9 @@ function getIssueKey(req: Request): string {
   return key;
 }
 
-/** Index rows (OCR words + embedding) of the given attachments of this issue. */
-async function loadIndexed(attachmentIds: string[]) {
-  if (attachmentIds.length === 0) return [];
-  return forgeSQL
-    .select({
-      attachmentId: imageIndex.attachmentId,
-      filename: imageIndex.filename,
-      tokens: imageIndex.tokens,
-      errorTokens: imageIndex.errorTokens,
-      embedding: imageIndex.embedding,
-    })
-    .from(imageIndex)
-    .where(inArray(imageIndex.attachmentId, attachmentIds));
-}
-
-export interface SimilarMatch {
-  /** The image of this issue and the similar image found in another issue. */
-  attachmentId: string;
-  filename: string;
-  matchAttachmentId: string;
-  matchFilename: string;
-  issueKey: string;
-  summary: string;
-  status: string;
-  similarity: number;
-  wordOverlap: number;
-  verdict: StoredMatch["verdict"];
-  sameError: boolean;
-  removed: string[];
-  added: string[];
-  alreadyLinked: boolean;
-}
-
-export interface SimilarResult {
-  /** PNG attachments of this issue, and how many of them are not indexed yet. */
-  imageCount: number;
-  pending: number;
-  matches: SimilarMatch[];
-}
-
-async function fetchLinkedKeys(issueKey: string): Promise<Set<string>> {
-  const response = await api
-    .asUser()
-    .requestJira(route`/rest/api/3/issue/${issueKey}?fields=issuelinks`);
-  if (!response.ok) return new Set();
-  const body = (await response.json()) as {
-    fields?: { issuelinks?: { inwardIssue?: { key: string }; outwardIssue?: { key: string } }[] };
-  };
-  const keys = new Set<string>();
-  for (const link of body.fields?.issuelinks ?? []) {
-    if (link.inwardIssue) keys.add(link.inwardIssue.key);
-    if (link.outwardIssue) keys.add(link.outwardIssue.key);
-  }
-  return keys;
-}
-
-resolver.define("findSimilar", async (req: Request): Promise<SimilarResult> => {
-  const issueKey = getIssueKey(req);
-  // screenshots older than the admin's time window are not indexed, so they are not "pending"
-  const since = await getWindowCutoff();
-  const images = createdSince(
-    pngAttachments(await fetchAttachments(issueKey, "user")).filter(
-      (a) => a.size <= MAX_ATTACHMENT_BYTES,
-    ),
-    since,
-  );
-  const own = await loadIndexed(images.map((a) => a.id));
-  const pending = images.length - own.length;
-
-  // Best candidate per other issue, across all indexed images of this issue.
-  const best = new Map<
-    string,
-    SimilarMatch & {
-      score: number;
-      texts: { a: IndexedText & { embedding: number[] }; b: IndexedText & { embedding: number[] } };
-    }
-  >();
-  for (const image of own) {
-    for (const candidate of await findCandidates(image, issueKey, since)) {
-      const whole = cosine(image.embedding, candidate.embedding);
-      const match = compareIndexed(image, candidate, whole, false, candidate.chunkSimilarity);
-      // "similar" alone is noisy (same app, same menu): a strong match or the same error text
-      const relevant = isRelevantMatch(match);
-      if (!relevant) continue;
-      // a crop is far from the whole page: report the closest chunk, not the whole-text similarity
-      const similarity = Math.max(whole, candidate.chunkSimilarity);
-      const score = (match.verdict === "same" ? 1 : 0) + similarity + (match.sameError ? 0.1 : 0);
-      if (score <= (best.get(candidate.issueKey)?.score ?? -1)) continue;
-      best.set(candidate.issueKey, {
-        attachmentId: image.attachmentId,
-        filename: image.filename,
-        matchAttachmentId: candidate.attachmentId,
-        matchFilename: candidate.filename,
-        issueKey: candidate.issueKey,
-        summary: "",
-        status: "",
-        similarity,
-        wordOverlap: match.wordOverlap,
-        verdict: match.verdict,
-        sameError: match.sameError,
-        removed: [],
-        added: [],
-        texts: { a: image, b: candidate },
-        alreadyLinked: false,
-        score,
-      });
-    }
-  }
-
-  const ranked = [...best.values()].sort((a, b) => b.score - a.score);
-  const linked = ranked.length ? await fetchLinkedKeys(issueKey) : new Set<string>();
-  const matches: SimilarMatch[] = [];
-  for (const { score: _score, texts, ...match } of ranked) {
-    if (matches.length >= MAX_MATCHES) break;
-    const info = await fetchIssueSummary(match.issueKey);
-    if (!info) continue;
-    const words = compareIndexed(texts.a, texts.b, cosine(texts.a.embedding, texts.b.embedding));
-    matches.push({
-      ...match,
-      ...info,
-      removed: words.removed.slice(0, MAX_WORDS),
-      added: words.added.slice(0, MAX_WORDS),
-      alreadyLinked: linked.has(match.issueKey),
-    });
-  }
-  return { imageCount: images.length, pending, matches };
-});
+resolver.define("findSimilar", async (req: Request): Promise<SimilarResult> =>
+  findSimilarMatches(getIssueKey(req)),
+);
 
 const enqueueIndexing = (issueKey: string) =>
   new Queue({ key: INDEX_QUEUE }).push({ body: { issueKey } });
@@ -226,6 +101,11 @@ searchResolver.define("searchImage", async (req: Request<{ imageBase64: string }
 });
 
 export const handlerSearch = searchResolver.getDefinitions();
+
+// Rovo agent actions (see src/agent.ts). Searching by text loads the models, so it has its own
+// function; finding similar issues only reads the index.
+export const handlerAgentSimilar = findSimilarIssuesAction;
+export const handlerAgentSearch = searchIssuesByTextAction;
 
 // Admin / configure page (jira:adminPage): its own function, it only touches the settings table.
 const adminResolver = new Resolver();

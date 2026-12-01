@@ -10,6 +10,7 @@ import { router } from "@forge/bridge";
 import { call } from "./api";
 import Heading from "@atlaskit/heading";
 import { token } from "@atlaskit/tokens";
+import { AskRovo } from "./AskRovo";
 import { Muted, Note, ResultBox } from "./ui";
 
 interface SearchResult {
@@ -109,6 +110,7 @@ export const SearchPage = () => {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   const [response, setResponse] = useState<SearchResponse>();
+  const [searched, setSearched] = useState("");
   const [mode, setMode] = useState<"text" | "image">();
   const [preview, setPreview] = useState<string>();
   const fileInput = useRef<HTMLInputElement>(null);
@@ -131,6 +133,7 @@ export const SearchPage = () => {
     const text = query.trim();
     if (!text) return;
     setPreview(undefined);
+    setSearched(text);
     void run("text", () => call<SearchResponse>("searchText", { query: text }));
   };
 
@@ -252,6 +255,13 @@ export const SearchPage = () => {
             {response.results.map((r) => (
               <ResultCard key={r.attachmentId} result={r} words={words} />
             ))}
+            {mode === "text" && (
+              <Inline>
+                <AskRovo
+                  getPrompt={() => `Which issues have a screenshot with the text "${searched}"?`}
+                />
+              </Inline>
+            )}
           </Stack>
         )}
       </Stack>

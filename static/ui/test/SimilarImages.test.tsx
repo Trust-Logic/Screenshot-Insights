@@ -7,6 +7,8 @@ const bridge = vi.hoisted(() => ({
   invoke: vi.fn(),
   router: { navigate: vi.fn() },
   realtime: { subscribeGlobal: vi.fn() },
+  rovo: { isEnabled: vi.fn(), open: vi.fn() },
+  view: { getContext: vi.fn() },
 }));
 vi.mock("@forge/bridge", () => bridge);
 
@@ -46,6 +48,9 @@ beforeEach(() => {
   similar = () => result();
   unsubscribe = vi.fn().mockResolvedValue(undefined);
   bridge.router.navigate.mockReset();
+  bridge.rovo.isEnabled.mockReset().mockResolvedValue(false);
+  bridge.rovo.open.mockReset().mockResolvedValue(undefined);
+  bridge.view.getContext.mockReset().mockResolvedValue({ extension: { issue: { key: "KEY-1" } } });
   bridge.invoke.mockReset().mockImplementation(async (name: string) => {
     if (name === "findSimilar") return similar();
     if (name === "getRealtimeToken") {
@@ -325,5 +330,64 @@ describe("SimilarImages: the event of this issue (no polling)", () => {
     await subscribed();
     unmount();
     await waitFor(() => expect(unsubscribe).toHaveBeenCalledTimes(1));
+  });
+});
+
+describe("SimilarImages: Ask Rovo", () => {
+  const ask = () => screen.findByRole("button", { name: "Ask Rovo" });
+
+  it("has no button when Rovo is not enabled", async () => {
+    render(<SimilarImages />);
+    await screen.findByText("Same screen in KEY-2 (93% match)");
+    expect(screen.queryByRole("button", { name: "Ask Rovo" })).not.toBeInTheDocument();
+  });
+
+  it("asks the agent about this issue", async () => {
+    bridge.rovo.isEnabled.mockResolvedValue(true);
+    render(<SimilarImages />);
+    await userEvent.click(await ask());
+    expect(bridge.rovo.open).toHaveBeenCalledWith(
+      expect.objectContaining({
+        prompt: "Find issues with screenshots similar to the screenshots of KEY-1",
+      }),
+    );
+  });
+
+  it("asks about 'this issue' when the context has no key", async () => {
+    bridge.rovo.isEnabled.mockResolvedValue(true);
+    bridge.view.getContext.mockResolvedValue({});
+    render(<SimilarImages />);
+    await userEvent.click(await ask());
+    expect(bridge.rovo.open).toHaveBeenCalledWith(
+      expect.objectContaining({
+        prompt: "Find issues with screenshots similar to the screenshots of this issue",
+      }),
+    );
+  });
+
+  it("asks about 'this issue' when the context cannot be read", async () => {
+    bridge.rovo.isEnabled.mockResolvedValue(true);
+    bridge.view.getContext.mockRejectedValue(new Error("no context"));
+    render(<SimilarImages />);
+    await userEvent.click(await ask());
+    expect(bridge.rovo.open).toHaveBeenCalledWith(
+      expect.objectContaining({ prompt: expect.stringContaining("this issue") }),
+    );
+  });
+
+  it("is also there when nothing similar was found", async () => {
+    bridge.rovo.isEnabled.mockResolvedValue(true);
+    similar = () => result({ matches: [] });
+    render(<SimilarImages />);
+    await screen.findByText("No similar screenshots");
+    expect(await ask()).toBeInTheDocument();
+  });
+
+  it("is not there for an issue without screenshots", async () => {
+    bridge.rovo.isEnabled.mockResolvedValue(true);
+    similar = () => result({ imageCount: 0, matches: [] });
+    const { container } = render(<SimilarImages />);
+    await waitFor(() => expect(calls("findSimilar")).toHaveLength(1));
+    expect(container).toBeEmptyDOMElement();
   });
 });
