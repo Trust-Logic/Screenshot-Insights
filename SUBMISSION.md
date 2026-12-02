@@ -83,11 +83,4 @@ Forge, Forge SQL (TiDB `VECTOR`), Forge Queues and Events, Rovo, forge-sql-orm, 
 
 Apps for Software Teams
 
-## Testing instructions
-
-1. Open the installation link: `<INSTALL LINK>` and install the app on a Jira Cloud site.
-2. Open any issue that has a scan of a document (or a screenshot) attached, as PNG, JPEG or PDF with English text, for example an invoice. Indexing starts automatically (or click **Scan now**).
-3. Attach the same document (a second scan of it, or a crop) to another issue. The _Similar Issue Finder_ panel shows the match and the changed words.
-4. Open the _Similar Issue Finder Search_ global page, type words from a document, or paste an image with Ctrl+V.
-
 Limits: PNG, JPEG or PDF up to 8 MB (the first 5 pages of a PDF), English OCR. Clean, straight text works best; handwriting and other languages are not read.
