@@ -47,7 +47,7 @@ jobs:
         run: npm install -g @forge/cli && forge settings set usage-analytics true
 
       - name: Deploy
-        run: forge deploy --non-interactive -e ${{ inputs.environment }}
+        run: forge deploy --non-interactive -e ${{ inputs.environment }} --approve MAJOR_VERSION_RULE
 
       # Not for production: it is installed by hand there.
       - name: Install or upgrade on the Jira site
