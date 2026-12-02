@@ -1,5 +1,5 @@
 ---
-name: find-duplicate-screenshots
+name: find-similar-docs
 description: Find Jira issues that have a document or a screenshot like the one of another issue, or containing given words such as a name, an amount or an error message. Use it to spot similar issues, repeats and earlier reports of the same problem.
 allowed-tools: find-similar-issues search-issues-by-text
 ---
@@ -26,8 +26,8 @@ For every issue returned, give:
 
 1. the issue key as a link, then its summary and status;
 2. why it matches: the similarity in percent, "same error text" when `sameErrorText` is true, or
-   the words found on the document or screenshot (`textOnScreenshot`), or "in the summary or description"
-   when `foundInIssueText` is true (an issue found only that way has no `screenshot`);
+   the words found on the document or screenshot (`textOnDocument`), or "in the summary or description"
+   when `foundInIssueText` is true (an issue found only that way has no `document`);
 3. whether it is already linked to the issue (`alreadyLinked`), when that is known.
 
 Put the strongest match first. Do not list more issues than were returned.

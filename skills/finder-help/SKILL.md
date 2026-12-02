@@ -1,5 +1,5 @@
 ---
-name: screenshot-insights-help
+name: finder-help
 description: "Explain what Similar Issue Finder does and how to use it: what is indexed, which documents and screenshots are found, how to read a match, where the settings are, and why a document may be missing. Use it for questions about the app itself, not for searching."
 ---
 
@@ -10,7 +10,7 @@ is not covered, say you do not know instead of guessing.
 
 ## What it does
 
-It turns the document scans and screenshots (PNG or JPEG) attached to Jira issues into searchable text. The text is read
+It turns the document scans, screenshots (PNG or JPEG) and PDF files attached to Jira issues into searchable text. The text is read
 with OCR, and the images are compared by their words and by their meaning. This finds the same
 document attached to several issues, the same error dialog filed twice, a repeat of an earlier
 problem, or the issue that already discusses what is on a page. Everything runs inside Atlassian:
@@ -38,7 +38,7 @@ no document, screenshot or text is sent to an outside service, and no external A
 
 ## Why a document or screenshot may be missing
 
-- Only **PNG and JPEG** images up to **8 MB** are indexed (not PDF), and OCR reads **English** text only. A scan should be clean and straight; a skewed or blurred scan is read badly.
+- Only **PNG, JPEG and PDF** files up to **8 MB** are indexed, and OCR reads **English** text only. Of a PDF the **first 5 pages** are read, and a PDF that is damaged or protected by a password is indexed without text. A scan should be clean and straight; a skewed or blurred scan is read badly.
 - Only images from the **look-back window** are indexed: 3, 6 or 9 months back (3 by
   default). A Jira administrator changes it on the app's admin page (Jira settings → Apps →
   Similar Issue Finder); older images are not found.

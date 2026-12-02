@@ -14,7 +14,7 @@ participant "Jira (as the user)" as jira
 == Issue panel: findSimilar ==
 User -> panel : opens an issue
 panel -> backend : findSimilar
-backend -> jira : attachments of the issue (PNG or JPEG, in the window)
+backend -> jira : attachments of the issue (PNG, JPEG or PDF, in the window)
 backend -> sql : index rows of these images
 loop each own image
   backend -> sql : filter by created_at (CTE), then VEC_COSINE_DISTANCE\n(whole text + quarters) -> candidates

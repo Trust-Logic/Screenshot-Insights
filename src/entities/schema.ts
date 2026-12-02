@@ -1,5 +1,5 @@
-// SPDX-FileCopyrightText: 2025-2026 Vasyl Zakharchenko
-// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 Vasyl Zakharchenko
+// SPDX-License-Identifier: APACHE 2.0
 
 import { randomUUID } from "node:crypto";
 import { sql } from "drizzle-orm";
@@ -75,7 +75,7 @@ export const imageChunk = mysqlTable(
 );
 
 /**
- * Screenshots found by the hourly scan that are not indexed yet. The batch indexer takes them
+ * Images found by the hourly scan that are not indexed yet. The batch indexer takes them
  * `BATCH_SIZE` at a time and deletes a row once the image is indexed. A row with too many failed
  * attempts is kept (so the scan does not add it again) but is not retried.
  */

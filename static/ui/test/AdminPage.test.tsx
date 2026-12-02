@@ -35,7 +35,7 @@ describe("AdminPage", () => {
     await userEvent.click(await screen.findByRole("button", { name: "Ask Rovo" }));
     expect(bridge.rovo.open).toHaveBeenCalledWith({
       type: "forge",
-      agentKey: "screenshot-insights-agent",
+      agentKey: "finder-agent",
       agentName: "Similar Issue Finder",
     });
   });

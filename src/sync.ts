@@ -1,5 +1,5 @@
-// SPDX-FileCopyrightText: 2025-2026 Vasyl Zakharchenko
-// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 Vasyl Zakharchenko
+// SPDX-License-Identifier: APACHE 2.0
 
 import { Queue } from "@forge/events";
 import { kvs } from "@forge/kvs";
@@ -12,7 +12,7 @@ import { notifyIssuePanels } from "./related";
 import {
   JiraAttachment,
   MAX_ATTACHMENT_BYTES,
-  imageAttachments,
+  documentAttachments,
   searchIssuesWithAttachments,
 } from "./jira";
 import {
@@ -64,7 +64,7 @@ const pendingCount = async (): Promise<number> => {
   return Number(count);
 };
 
-/** Images (PNG or JPEG, small enough, inside the window) of the page that are not indexed yet. */
+/** Attachments (PNG, JPEG or PDF, small enough, inside the window) of the page that are not indexed yet. */
 async function unindexed(attachments: { issueKey: string; file: JiraAttachment }[]) {
   const known = new Set<string>();
   for (const part of chunks(attachments, IN_CHUNK)) {
@@ -112,7 +112,7 @@ async function runDiscover(pageToken?: string): Promise<void> {
     const result = await searchIssuesWithAttachments(since, token);
     const images = result.issues.flatMap((issue) =>
       createdSince(
-        imageAttachments(issue.attachments).filter((a) => a.size <= MAX_ATTACHMENT_BYTES),
+        documentAttachments(issue.attachments).filter((a) => a.size <= MAX_ATTACHMENT_BYTES),
         since,
       ).map((file) => ({ issueKey: issue.key, file })),
     );
@@ -174,7 +174,7 @@ async function alreadyIndexed(attachmentIds: string[]): Promise<Set<string>> {
 }
 
 /**
- * Indexes the next BATCH_SIZE tasks (newest screenshots first) and, while tasks are left, queues
+ * Indexes the next BATCH_SIZE tasks (newest images first) and, while tasks are left, queues
  * the next batch after BATCH_DELAY_SECONDS.
  */
 export async function indexBatch(): Promise<void> {
@@ -200,7 +200,7 @@ async function runBatch(): Promise<void> {
     .orderBy(desc(indexTask.createdAt), asc(indexTask.attachmentId))
     .limit(formatLimitOffset(BATCH_SIZE));
 
-  // A screenshot of a new or changed issue is indexed at once by the issue event, so it may be in
+  // An image of a new or changed issue is indexed at once by the issue event, so it may be in
   // the index already: drop its task without reading it again.
   const indexed = await alreadyIndexed(tasks.map((t) => t.attachmentId));
   if (indexed.size > 0) {
@@ -228,7 +228,7 @@ async function runBatch(): Promise<void> {
         .where(inArray(indexTask.attachmentId, failed));
     }
     console.log(`Indexed ${done.length}, failed ${failed.length} of ${todo.length} task(s)`);
-    // the panels of these issues and of the issues that have a match among the new screenshots
+    // the panels of these issues and of the issues that have a match among the new images
     if (done.length > 0) await notifyIssuePanels(done);
   }
   if (indexed.size > 0) console.log(`${indexed.size} task(s) were already indexed`);

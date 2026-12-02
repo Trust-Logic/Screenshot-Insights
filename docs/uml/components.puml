@@ -11,7 +11,7 @@ actor "Jira administrator" as admin
 actor "MCP client\n(Claude, Cursor)" as mcpclient
 
 package "Jira Cloud" as jira {
-  component "Issues, PNG/JPEG attachments,\nissue events" as issues
+  component "Issues, PNG/JPEG/PDF attachments,\nissue events" as issues
   component "Jira REST API" as rest
   component "Rovo chat /\nRovo Studio" as rovo
 }

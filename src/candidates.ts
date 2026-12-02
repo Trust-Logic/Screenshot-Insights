@@ -1,5 +1,5 @@
-// SPDX-FileCopyrightText: 2025-2026 Vasyl Zakharchenko
-// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 Vasyl Zakharchenko
+// SPDX-License-Identifier: APACHE 2.0
 
 import { eq, inArray } from "drizzle-orm";
 import { forgeSQL } from "./db";
@@ -31,7 +31,7 @@ export async function findCandidates(
   image: {
     attachmentId?: string;
     embedding: number[];
-    /** Chunk vectors of an image that is not in the index (a screenshot searched by the user). */
+    /** Chunk vectors of an image that is not in the index (an image searched by the user). */
     vectors?: number[][];
   },
   excludeIssueKey: string,

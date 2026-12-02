@@ -1,5 +1,5 @@
-// SPDX-FileCopyrightText: 2025-2026 Vasyl Zakharchenko
-// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 Vasyl Zakharchenko
+// SPDX-License-Identifier: APACHE 2.0
 
 import { and, gte, inArray, sql } from "drizzle-orm";
 import { formatLimitOffset } from "forge-sql-orm";
@@ -23,8 +23,13 @@ import { nearestChunks, nearestImages } from "./vectorSearch";
 const SEMANTIC_HITS = 30;
 const LIKE_HITS = 50;
 const MAX_RESULTS = 20;
-/** A short query is far from a whole page in embedding space, so the floor is low. */
-const MIN_SEMANTIC = 0.3;
+/**
+ * A short query is far from a whole page in embedding space, so the floor is low. The cross-encoder
+ * then removes what does not fit, so more candidates may pass this floor than would be shown alone;
+ * without the cross-encoder (it failed) the stricter floor below is used.
+ */
+const MIN_SEMANTIC = 0.2;
+const MIN_SEMANTIC_WITHOUT_RERANK = 0.3;
 const MIN_IMAGE_SIMILARITY = 0.5;
 const MIN_QUERY_WORDS_FOR_IMAGE = 3;
 /**
@@ -36,6 +41,13 @@ const MIN_RERANK = -8;
 const RERANK_WINDOW_CHARS = 1800;
 const RERANK_MAX_WINDOWS = 4;
 const RRF_K = 60;
+/**
+ * The cross-encoder is the most exact signal, so its rank counts for more in the fusion (a smaller
+ * k): on the test documents it put the right page first for every query, while the vector rank
+ * alone sometimes put a page with the same words in another context (a bank statement with "rent"
+ * above a lease) first.
+ */
+const RRF_K_RERANK = 20;
 const SNIPPET_CHARS = 180;
 
 interface SearchResult {
@@ -57,7 +69,7 @@ interface SearchResult {
 
 export interface SearchResponse {
   results: SearchResult[];
-  /** Words recognised in a screenshot used as the query. */
+  /** Words recognised in an image used as the query. */
   recognizedWords?: number;
 }
 
@@ -205,8 +217,9 @@ async function finish(
 /**
  * The cross-encoder reads the query with the text of every image. An image found only by meaning
  * and scoring under MIN_RERANK is dropped (an image whose text contains the words is kept), and
- * the order of the rest also takes the rerank rank into account. If the model fails, the order from
- * the text and vector search stays: the rerank only refines it.
+ * the order of the rest also takes the rerank rank into account (with more weight than the other
+ * signals, see RRF_K_RERANK). If the model fails, the order from
+ * the text and vector search stays (with the stricter semantic floor): the rerank only refines it.
  */
 async function rerankRanked(
   ranked: Scored[],
@@ -219,7 +232,8 @@ async function rerankRanked(
     logits = await rerank(items.map((r) => byId.get(r.attachmentId)!.text));
   } catch (err) {
     console.error("Rerank failed, keeping the order of the text and vector search:", err);
-    return ranked;
+    // nothing else guards the precision: the stricter floor of the vector search alone
+    return ranked.filter((r) => r.textMatch || (r.similarity ?? 0) >= MIN_SEMANTIC_WITHOUT_RERANK);
   }
   const kept = items
     .map((item, i) => ({ item, logit: logits[i] }))
@@ -227,21 +241,21 @@ async function rerankRanked(
   [...kept]
     .sort((a, b) => b.logit - a.logit)
     .forEach(({ item }, rank) => {
-      item.score += 1 / (RRF_K + rank);
+      item.score += 1 / (RRF_K_RERANK + rank);
     });
   return kept.map(({ item }) => item).sort((a, b) => b.score - a.score);
 }
 
-/** A failed Jira request must never break the screenshot search: it means "no hits". */
+/** A failed Jira request must never break the image search: it means "no hits". */
 const orNone = (request: Promise<IssueHit[]>): Promise<IssueHit[]> => request.catch(() => []);
 
 /**
- * Words typed by the user. First the screenshots: SQL LIKE on the OCR text plus semantic search,
+ * Words typed by the user. First the images: SQL LIKE on the OCR text plus semantic search,
  * fused with RRF. Then Jira, as the user, with two JQL requests at the same time: the words in the
- * summary and description, and `key in (<issues of the found screenshots>)` (their data, and
- * the check that the user can see them). Order of the answer: found in Jira and on a screenshot,
- * then found in Jira only (no screenshot), then found on a screenshot only. If Jira fails, each
- * issue is asked one by one and only the screenshot results are returned.
+ * summary and description, and `key in (<issues of the found images>)` (their data, and
+ * the check that the user can see them). Order of the answer: found in Jira and on an image,
+ * then found in Jira only (no image), then found on an image only. If Jira fails, each
+ * issue is asked one by one and only the image results are returned.
  */
 export async function searchByText(query: string): Promise<SearchResponse> {
   const words = queryWords(query);
@@ -282,11 +296,11 @@ export async function searchByText(query: string): Promise<SearchResponse> {
     byText = text;
     return [...data, ...text];
   };
-  const screenshots = await finish([...scored.values()], words, prefetch, rerankerOf(ai, query));
+  const imageResults = await finish([...scored.values()], words, prefetch, rerankerOf(ai, query));
 
   const inJira = new Set(byText.map((h) => h.key));
-  const shown = new Set(screenshots.map((r) => r.issueKey));
-  const flagged = screenshots.map((r) => ({ ...r, issueTextMatch: inJira.has(r.issueKey) }));
+  const shown = new Set(imageResults.map((r) => r.issueKey));
+  const flagged = imageResults.map((r) => ({ ...r, issueTextMatch: inJira.has(r.issueKey) }));
   const jiraOnly: SearchResult[] = byText
     .filter((h) => !shown.has(h.key))
     .map((h) => ({
@@ -301,12 +315,12 @@ export async function searchByText(query: string): Promise<SearchResponse> {
       snippet: "",
     }));
   const both = flagged.filter((r) => r.issueTextMatch);
-  const screenshotOnly = flagged.filter((r) => !r.issueTextMatch);
-  return { results: [...both, ...jiraOnly, ...screenshotOnly].slice(0, MAX_RESULTS) };
+  const imageOnly = flagged.filter((r) => !r.issueTextMatch);
+  return { results: [...both, ...jiraOnly, ...imageOnly].slice(0, MAX_RESULTS) };
 }
 
 /**
- * A screenshot used as the query: its text is read with OCR and matched like indexed images are
+ * An image used as the query: its text is read with OCR and matched like indexed images are
  * (whole text and quarters, so a crop finds its page).
  */
 export async function searchByImage(image: Buffer): Promise<SearchResponse> {

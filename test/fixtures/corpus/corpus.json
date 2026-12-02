@@ -1,0 +1,182 @@
+[
+  {
+    "id": "invoice-hosting",
+    "file": "invoice-hosting.jpg",
+    "issueKey": "KEY-1",
+    "summary": "See attached",
+    "kind": "page",
+    "roughScan": true,
+    "text": "INVOICE\nInvoice No. 2026-0417\nDate: 14 October 2026\n\nBill to: Northwind Logistics Ltd, 18 Harbour Street, Dublin\n\nDescription Qty Amount\nCloud hosting, monthly plan 1 480.00 USD\nPremium support, 24x7 1 620.00 USD\nPayment gateway integration 1 150.00 USD\n\nTotal amount due: 1250.00 USD\nPayment is due within 30 days of the invoice date.\nBank transfer reference: INV-2026-0417"
+  },
+  {
+    "id": "invoice-design",
+    "file": "invoice-design.pdf",
+    "issueKey": "KEY-2",
+    "summary": "Design invoice",
+    "kind": "page",
+    "roughScan": false,
+    "text": "INVOICE\nInvoice No. 2026-0388\nDate: 2 September 2026\n\nBill to: Bluebird Coffee Roasters, 7 Mill Lane, Cork\n\nDescription Qty Amount\nLogo and brand identity design 1 900.00 EUR\nLanding page design, five screens 1 1400.00 EUR\nSocial media templates 12 25.00 EUR\n\nTotal amount due: 2600.00 EUR\nPayment is due within 14 days. Thank you for your business."
+  },
+  {
+    "id": "invoice-catering",
+    "file": "invoice-catering.jpg",
+    "issueKey": "KEY-3",
+    "summary": "Catering for the team event",
+    "kind": "page",
+    "roughScan": false,
+    "text": "CATERING INVOICE\nInvoice No. C-9921\nEvent: Annual team lunch, 21 June 2026\n\nHot buffet for 40 guests 40 18.50 EUR\nVegetarian platters 10 12.00 EUR\nSoft drinks and coffee 1 160.00 EUR\nService staff, 4 hours 2 90.00 EUR\n\nTotal: 1180.00 EUR including VAT\nPlease pay by bank transfer within 7 days."
+  },
+  {
+    "id": "contract-maintenance",
+    "file": "contract-maintenance.jpg",
+    "issueKey": "KEY-4",
+    "summary": "Maintenance agreement",
+    "kind": "page",
+    "roughScan": false,
+    "text": "SERVICE AGREEMENT\n\nThis Service Agreement is made between the Supplier and the Customer.\n1. The Supplier shall provide software maintenance services.\n2. The Customer shall pay the fees set out in Schedule A.\n3. Either party may terminate this agreement with 60 days written notice.\n4. All confidential information must be protected by both parties.\n5. This agreement is governed by the laws of Ireland.\n\nSigned on behalf of the Supplier: ______________________\nSigned on behalf of the Customer: ______________________"
+  },
+  {
+    "id": "contract-lease",
+    "file": "contract-lease.pdf",
+    "issueKey": "KEY-5",
+    "summary": "Office lease",
+    "kind": "page",
+    "roughScan": false,
+    "text": "OFFICE LEASE AGREEMENT\n\nLandlord: Harbour Properties Ltd. Tenant: Northwind Logistics Ltd.\nPremises: Suite 4, 18 Harbour Street, Dublin, floor area 120 square metres.\nTerm: three years starting 1 January 2027.\nMonthly rent: 3200 EUR, payable on the first day of each month.\nSecurity deposit: 6400 EUR, refunded within 30 days after the lease ends.\nThe tenant may not sublet the premises without written consent.\n\nSigned: ______________________ Date: ______________"
+  },
+  {
+    "id": "nda",
+    "file": "nda.jpg",
+    "issueKey": "KEY-6",
+    "summary": "NDA for the partner",
+    "kind": "page",
+    "roughScan": false,
+    "text": "NON-DISCLOSURE AGREEMENT\n\nThe parties wish to exchange confidential information about a possible partnership.\n1. Confidential information means any technical or business data marked as confidential.\n2. The receiving party shall not disclose confidential information to third parties.\n3. The obligations of confidentiality last for five years after the date of signing.\n4. This agreement does not grant any license to the disclosed information.\n\nDisclosing party: ______________________\nReceiving party: ______________________"
+  },
+  {
+    "id": "job-offer",
+    "file": "job-offer.jpg",
+    "issueKey": "KEY-7",
+    "summary": "Offer for the new developer",
+    "kind": "page",
+    "roughScan": false,
+    "text": "OFFER OF EMPLOYMENT\n\nDear Ms. Alvarez,\nWe are pleased to offer you the position of Senior Software Engineer.\nYour annual gross salary will be 78000 EUR, paid monthly.\nYour start date will be Monday, 4 January 2027.\nYou are entitled to 25 days of paid annual leave and a probation period of six months.\n\nPlease sign and return this letter by 15 December 2026.\nSincerely, Human Resources"
+  },
+  {
+    "id": "resume",
+    "file": "resume.jpg",
+    "issueKey": "KEY-8",
+    "summary": "Candidate CV",
+    "kind": "page",
+    "roughScan": false,
+    "text": "MARIA ALVAREZ\nSenior Software Engineer\n\nExperience\n2021-2026  Lead developer, Fintech Labs, Madrid\n2017-2021  Backend developer, CloudWorks, Barcelona\n\nSkills: Java, TypeScript, Kubernetes, PostgreSQL, distributed systems\nEducation: MSc Computer Science, University of Valencia, 2017\nLanguages: Spanish, English, French"
+  },
+  {
+    "id": "lab-report",
+    "file": "lab-report.pdf",
+    "issueKey": "KEY-9",
+    "summary": "Lab results for the check-up",
+    "kind": "page",
+    "roughScan": true,
+    "text": "LABORATORY REPORT\nPatient: John Miller   Date: 3 November 2026\n\nTest Result Reference range\nHemoglobin 14.2 g/dL 13.0 - 17.0\nTotal cholesterol 5.9 mmol/L below 5.2\nLDL cholesterol 3.8 mmol/L below 3.0\nFasting glucose 5.1 mmol/L 3.9 - 5.6\n\nComment: cholesterol is slightly elevated, a follow-up in six months is advised."
+  },
+  {
+    "id": "prescription",
+    "file": "prescription.jpg",
+    "issueKey": "KEY-10",
+    "summary": "Prescription",
+    "kind": "page",
+    "roughScan": false,
+    "text": "PRESCRIPTION\nDr. Helen Brooks, General Practice\nPatient: John Miller\n\nAmoxicillin 500 mg, one capsule three times a day for seven days.\nIbuprofen 400 mg, one tablet when needed, maximum three per day.\n\nTake the capsules with food. Do not drink alcohol during the treatment.\nDate: 12 November 2026"
+  },
+  {
+    "id": "boarding-pass",
+    "file": "boarding-pass.jpg",
+    "issueKey": "KEY-11",
+    "summary": "Trip to Dublin",
+    "kind": "page",
+    "roughScan": true,
+    "text": "BOARDING PASS\n\nPassenger: ALVAREZ / MARIA\nFlight: EI 3281   From: Madrid (MAD)   To: Dublin (DUB)\nDate: 12 December 2026   Departure: 07:45\nGate: B14   Seat: 12A   Boarding time: 07:10\n\nPlease be at the gate 20 minutes before departure."
+  },
+  {
+    "id": "hotel-booking",
+    "file": "hotel-booking.jpg",
+    "issueKey": "KEY-12",
+    "summary": "Hotel for the conference",
+    "kind": "page",
+    "roughScan": false,
+    "text": "BOOKING CONFIRMATION\nHotel Atlantic, 22 Quay Street, Dublin\n\nGuest: Maria Alvarez\nCheck-in: 12 December 2026   Check-out: 15 December 2026\nRoom: double room with breakfast, 3 nights\n\nPrice per night: 140 EUR   Total: 420 EUR\nFree cancellation until 10 December 2026."
+  },
+  {
+    "id": "bank-statement",
+    "file": "bank-statement.jpg",
+    "issueKey": "KEY-13",
+    "summary": "Statement for the audit",
+    "kind": "page",
+    "roughScan": false,
+    "text": "ACCOUNT STATEMENT\nAccount: IE29 AIBK 9311 5212 3456 78   Period: October 2026\n\nOpening balance 12450.00 EUR\n03 Oct  Salary payment            + 3200.00\n07 Oct  Office rent               - 3200.00\n15 Oct  Card payment, supermarket -   64.20\n28 Oct  Transfer to savings       -  500.00\n\nClosing balance 11885.80 EUR"
+  },
+  {
+    "id": "utility-bill",
+    "file": "utility-bill.jpg",
+    "issueKey": "KEY-14",
+    "summary": "Electricity bill",
+    "kind": "page",
+    "roughScan": true,
+    "text": "ELECTRICITY BILL\nCustomer: Harbour Properties Ltd.   Account 48-221-007\n\nBilling period: 1 September to 30 September 2026\nElectricity used: 1840 kWh at 0.28 EUR per kWh\nStanding charge: 24.00 EUR\n\nAmount due: 539.20 EUR\nPlease pay by 20 October 2026 to avoid a late fee."
+  },
+  {
+    "id": "insurance-policy",
+    "file": "insurance-policy.jpg",
+    "issueKey": "KEY-15",
+    "summary": "Car insurance renewal",
+    "kind": "page",
+    "roughScan": false,
+    "text": "MOTOR INSURANCE POLICY\nPolicy number: MI-77-40219\n\nInsured: John Miller   Vehicle: Toyota Corolla, 2021\nCover: comprehensive, including windscreen and theft\nExcess: 250 EUR   Annual premium: 640 EUR\nPolicy period: 1 February 2027 to 31 January 2028\n\nClaims: call 1800 555 010, available 24 hours a day."
+  },
+  {
+    "id": "receipt-grocery",
+    "file": "receipt-grocery.jpg",
+    "issueKey": "KEY-16",
+    "summary": "Receipt",
+    "kind": "page",
+    "roughScan": false,
+    "text": "FRESH MARKET\nReceipt No. 55012   14 November 2026\n\nBread 2.40\nMilk 1.80\nApples 3.20\nCheese 5.60\nOrange juice 2.90\n\nTOTAL 15.90 EUR\nPaid by card. Thank you for shopping with us."
+  },
+  {
+    "id": "error-502",
+    "file": "error-502.jpg",
+    "issueKey": "KEY-17",
+    "summary": "Site is down",
+    "kind": "screen",
+    "roughScan": true,
+    "text": "502 Bad Gateway\n\nnginx/1.24.0\n\nThe server received an invalid response from the upstream server.\nRequest ID: 7f3a9c12   Time: 2026-11-18 09:42:17"
+  },
+  {
+    "id": "error-stacktrace",
+    "file": "error-stacktrace.jpg",
+    "issueKey": "KEY-18",
+    "summary": "Checkout crashes",
+    "kind": "screen",
+    "roughScan": false,
+    "text": "Unhandled exception in checkout service\n\njava.lang.NullPointerException: Cannot invoke Payment.getAmount()\n    at com.acme.checkout.PaymentService.charge(PaymentService.java:88)\n    at com.acme.checkout.OrderController.submit(OrderController.java:41)\n    at org.springframework.web.servlet.FrameworkServlet.service(FrameworkServlet.java:883)"
+  },
+  {
+    "id": "error-timeout",
+    "file": "error-timeout.jpg",
+    "issueKey": "KEY-19",
+    "summary": "Reports do not load",
+    "kind": "screen",
+    "roughScan": false,
+    "text": "Connection timed out\n\nCould not connect to the database server at db-primary.internal:5432\nThe operation timed out after 30000 ms. Retry later or contact the administrator.\nError code: DB_CONNECT_TIMEOUT"
+  },
+  {
+    "id": "meeting-minutes",
+    "file": "meeting-minutes.jpg",
+    "issueKey": "KEY-20",
+    "summary": "Budget meeting notes",
+    "kind": "page",
+    "roughScan": false,
+    "text": "MEETING MINUTES\nQ4 budget review, 5 November 2026\n\nAttendees: Maria, John, Helen, Peter\n\n1. The marketing budget is increased by 10 percent for the new campaign.\n2. The cloud infrastructure costs must be reduced by the end of the quarter.\n3. Peter will prepare the hiring plan for the support team.\n\nAction items: Maria sends the revised budget on Friday."
+  }
+]

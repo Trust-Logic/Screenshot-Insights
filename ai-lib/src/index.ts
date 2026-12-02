@@ -1,5 +1,5 @@
-// SPDX-FileCopyrightText: 2025-2026 Vasyl Zakharchenko
-// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 Vasyl Zakharchenko
+// SPDX-License-Identifier: APACHE 2.0
 
 import {
   AutoModelForSequenceClassification,
@@ -9,6 +9,7 @@ import {
 } from "@huggingface/transformers";
 import { createWorker, Worker } from "tesseract.js";
 import path from "node:path";
+import { isPdf, pdfPagesToPng } from "./pdf";
 
 const MODEL_NAME = "all-MiniLM-L6-v2";
 /** Cross-encoder (quantised): reads the question and a text together and scores how well they fit. */
@@ -17,8 +18,10 @@ const RERANK_BATCH = 8;
 
 export interface Ai {
   /**
-   * Text (English) of each PNG/JPEG image. The OCR worker thread lives only for this call, so its
-   * memory is released before the next step in the same container.
+   * Text (English) of each PNG/JPEG image or PDF (its first pages are drawn as images and read the
+   * same way, so a scan in a PDF and a PDF made from text work alike). A PDF that cannot be opened
+   * gives an empty text. The OCR worker thread lives only for this call, so its memory is released
+   * before the next step in the same container.
    */
   recognizeTexts(images: Buffer[]): Promise<string[]>;
   /** Normalised MiniLM sentence embedding. */
@@ -73,8 +76,19 @@ export const initAI = async (basePath: string): Promise<Ai> => {
       });
       try {
         const texts: string[] = [];
-        for (const image of images) {
-          texts.push((await worker.recognize(image)).data.text);
+        for (const file of images) {
+          let pages = [file];
+          if (isPdf(file)) {
+            try {
+              pages = await pdfPagesToPng(file);
+            } catch (e) {
+              console.warn("A PDF could not be opened, it is indexed without text:", e);
+              pages = [];
+            }
+          }
+          const parts: string[] = [];
+          for (const page of pages) parts.push((await worker.recognize(page)).data.text);
+          texts.push(parts.join("\n\n"));
         }
         return texts;
       } finally {

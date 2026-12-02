@@ -1,43 +1,43 @@
 modules:
   jira:issuePanel:
-    - key: screenshot-insights-panel
+    - key: similar-docs-panel
       resource: main
       resolver:
         function: resolver
       title: Similar Issue Finder
       icon: resource:main;icon-144.png
   jira:globalPage:
-    - key: screenshot-search-page
+    - key: doc-search-page
       resource: main
       resolver:
         function: searchResolver
       title: Similar Issue Finder Search
       icon: resource:main;icon-144.png
   jira:adminPage:
-    - key: screenshot-insights-admin-conf
+    - key: finder-admin-conf
       resource: main
       resolver:
         function: adminResolver
       title: Similar Issue Finder
       icon: resource:main;icon-144.png
       useAsConfig: true
-    - key: screenshot-insights-admin
+    - key: finder-admin
       resource: main
       resolver:
         function: adminResolver
       title: Similar Issue Finder
       icon: resource:main;icon-144.png
   rovo:agent:
-    - key: screenshot-insights-agent
+    - key: finder-agent
       name: Similar Issue Finder
       description: Finds Jira issues that have a document or a screenshot like the one you describe or like the ones of another issue.
       prompt: |
         You help people find Jira issues by what is written in the documents and screenshots
         attached to them (scans and photos of documents, error screens): similar issues, repeats and
         earlier reports of the same problem. Be brief and factual. Follow the skill
-        find-duplicate-screenshots for which action to use and how to answer, and use only what the
+        find-similar-docs for which action to use and how to answer, and use only what the
         actions return. For questions about the app itself (what it does, how to use it, why a
-        document is missing) follow the skill screenshot-insights-help.
+        document is missing) follow the skill finder-help.
       conversationStarters:
         - Find issues similar to this one
         - Have we seen this document or error before?
@@ -47,23 +47,23 @@ modules:
         - find-similar-issues
         - search-issues-by-text
       skills:
-        - find-duplicate-screenshots
-        - screenshot-insights-help
+        - find-similar-docs
+        - finder-help
   # The same two actions as tools of an MCP server: Rovo Studio agents can add them, and an
   # administrator can let other MCP clients use them (Atlassian Administration > Connected apps).
   rovo:mcp:
-    - key: screenshot-insights-mcp
+    - key: finder-mcp
       name: Similar Issue Finder
       tools:
         - find-similar-issues
         - search-issues-by-text
   rovo:skill:
-    - key: screenshot-insights-help
+    - key: finder-help
       source:
-        dir: skills/screenshot-insights-help
-    - key: find-duplicate-screenshots
+        dir: skills/finder-help
+    - key: find-similar-docs
       source:
-        dir: skills/find-duplicate-screenshots
+        dir: skills/find-similar-docs
       dependencies:
         tools:
           - find-similar-issues

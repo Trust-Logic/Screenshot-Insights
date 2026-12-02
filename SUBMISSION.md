@@ -8,7 +8,7 @@ Jira issues carry more than text. People attach scans and photos of documents (i
 
 ## What it does
 
-Similar Issue Finder reads the text of the **document scans** (and screenshots) attached to Jira issues, PNG or JPEG, and turns it into searchable context:
+Similar Issue Finder reads the text of the **document scans** (and screenshots) attached to Jira issues, as PNG, JPEG or PDF, and turns it into searchable context:
 
 - **Similar documents (issue panel).** Finds the same page, a crop of it, or the same text (or error message) in _other_ issues. It shows which words differ, and lets you link the issues (`Relates`) or jump to them in one click.
 - **Rovo agent.** Ask in the Rovo chat for issues similar to an issue, or for issues whose documents and screenshots contain some words. The answer lists issues with links, status and the reason they match, as the asking user. An "Ask Rovo" button (with the Rovo icon) at the top of the panel, the search page and the admin page opens the chat with the agent: with a ready question in the panel, with an empty prompt on the other pages. The same two actions are also an MCP server (`rovo:mcp`).
@@ -20,7 +20,7 @@ Similar Issue Finder reads the text of the **document scans** (and screenshots) 
 
 Everything runs on Forge (Node.js, arm64) and integrates with Jira.
 
-- **Indexing.** Jira issue events enqueue the issue. A queue consumer OCRs new PNG and JPEG attachments (Tesseract), keeps word-like tokens and error-message lines, and embeds the text and its four quarters with `all-MiniLM-L6-v2` (ONNX). The 384-dimension vectors are stored in Forge SQL (TiDB `VECTOR`) through `forge-sql-orm` and Drizzle.
+- **Indexing.** Jira issue events enqueue the issue. A queue consumer OCRs new PNG, JPEG and PDF attachments (Tesseract; the pages of a PDF are drawn as images by PDFium, a WebAssembly engine inside the app), keeps word-like tokens and error-message lines, and embeds the text and its four quarters with `all-MiniLM-L6-v2` (ONNX). The 384-dimension vectors are stored in Forge SQL (TiDB `VECTOR`) through `forge-sql-orm` and Drizzle.
 - **Similar documents.** Candidates come from `VEC_COSINE_DISTANCE` over the chunk vectors of other issues. They are then re-scored by word overlap, crop containment, shared word pairs and shared error tokens, which gives a verdict: same, similar or different.
 - **Search.** SQL `LIKE` and vector results are fused with Reciprocal Rank Fusion, and a cross-encoder (`ms-marco-MiniLM-L6-v2`, ONNX) then reads the query with the text of every candidate and drops what is found only by meaning and does not fit (a contract no longer shows up for a question about a hosting invoice). An uploaded scan or screenshot is OCR'd and matched exactly like an indexed one.
 - **UI.** Custom UI with React 19 and Atlassian Design System components.
@@ -46,7 +46,7 @@ Everything runs on Forge (Node.js, arm64) and integrates with Jira.
 
 ## What's next for Similar Issue Finder
 
-- PDF files and more OCR languages: today only PNG and JPEG images in English are read.
+- More OCR languages, and reading the text layer of a PDF directly where there is one: today every PDF page is drawn and read with OCR, in English.
 - Tuning the similarity thresholds on real scans and customer data.
 
 ## How the project meets the main technology requirement
@@ -82,7 +82,7 @@ Similar Issue Finder is built entirely on **Atlassian Forge** and integrates dee
 - Creates issue links (`Relates`) through the Jira REST API, scope `write:jira-work`.
 - Reacts to Jira issue events to keep the index of documents and screenshots current.
 
-**Open-source components used inside Forge:** `forge-sql-orm` and Drizzle ORM (database access and migrations), Tesseract.js (OCR), transformers.js and ONNX Runtime with `all-MiniLM-L6-v2` (embeddings) and `ms-marco-MiniLM-L6-v2` (rerank).
+**Open-source components used inside Forge:** `forge-sql-orm` and Drizzle ORM (database access and migrations), Tesseract.js (OCR), PDFium via `@hyzyla/pdfium` (PDF pages as images), transformers.js and ONNX Runtime with `all-MiniLM-L6-v2` (embeddings) and `ms-marco-MiniLM-L6-v2` (rerank).
 
 **Not used:** Forge LLMs and Teamwork Graph. Rovo is only the chat front end and the MCP bridge: it brings the question, and the search (OCR index, vectors, permissions) runs in the app. All AI processing is local to the Forge runtime.
 
@@ -97,8 +97,8 @@ Apps for Software Teams
 ## Testing instructions
 
 1. Open the installation link: `<INSTALL LINK>` and install the app on a Jira Cloud site.
-2. Open any issue that has a scan of a document (or a screenshot) attached, as PNG or JPEG with English text, for example an invoice. Indexing starts automatically (or click **Scan now**).
+2. Open any issue that has a scan of a document (or a screenshot) attached, as PNG, JPEG or PDF with English text, for example an invoice. Indexing starts automatically (or click **Scan now**).
 3. Attach the same document (a second scan of it, or a crop) to another issue. The _Similar Issue Finder_ panel shows the match and the changed words.
 4. Open the _Similar Issue Finder Search_ global page, type words from a document, or paste an image with Ctrl+V.
 
-Limits: PNG or JPEG up to 8 MB (no PDF), English OCR. Clean, straight text works best; handwriting and other languages are not read.
+Limits: PNG, JPEG or PDF up to 8 MB (the first 5 pages of a PDF), English OCR. Clean, straight text works best; handwriting and other languages are not read.

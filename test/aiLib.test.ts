@@ -5,6 +5,7 @@ const mocks = vi.hoisted(() => ({
   env: {} as Record<string, unknown>,
   pipeline: vi.fn(),
   tokenizerLoad: vi.fn(),
+  pdfPagesToPng: vi.fn(),
   tokenizer: vi.fn(),
   modelLoad: vi.fn(),
   model: vi.fn(),
@@ -20,6 +21,10 @@ vi.mock("@huggingface/transformers", () => ({
   AutoModelForSequenceClassification: { from_pretrained: mocks.modelLoad },
 }));
 vi.mock("tesseract.js", () => ({ createWorker: mocks.createWorker }));
+vi.mock("../ai-lib/src/pdf", () => ({
+  isPdf: (data: Buffer) => data.toString().startsWith("%PDF"),
+  pdfPagesToPng: mocks.pdfPagesToPng,
+}));
 
 import { initAI } from "../ai-lib/src/index";
 
@@ -41,6 +46,12 @@ beforeEach(() => {
     logits: { data: Float32Array.from(inputs.texts.map((t) => t.length)) },
   }));
   mocks.modelLoad.mockReset().mockResolvedValue(mocks.model);
+  mocks.pdfPagesToPng
+    .mockReset()
+    .mockImplementation(async (pdf: Buffer) => [
+      Buffer.from(`${pdf.toString()}-page1`),
+      Buffer.from(`${pdf.toString()}-page2`),
+    ]);
   mocks.recognize.mockReset().mockImplementation(async (image: Buffer) => ({
     data: { text: `text of ${image.toString()}` },
   }));
@@ -133,6 +144,47 @@ describe("initAI", () => {
       const ai = await initAI(BASE);
       await expect(ai.rerank("q", ["a"])).rejects.toThrow("no model file");
       expect(await ai.rerank("q", ["a"])).toEqual([1]);
+    });
+  });
+
+  describe("recognizeTexts with PDF", () => {
+    it("draws the pages of a PDF, reads each and joins them with a blank line", async () => {
+      const ai = await initAI(BASE);
+      const texts = await ai.recognizeTexts([Buffer.from("%PDF-1.7 a")]);
+      expect(texts).toEqual(["text of %PDF-1.7 a-page1\n\ntext of %PDF-1.7 a-page2"]);
+      expect(mocks.recognize).toHaveBeenCalledTimes(2);
+    });
+
+    it("reads images and PDFs of one call with one OCR worker, in the order of the files", async () => {
+      const ai = await initAI(BASE);
+      const texts = await ai.recognizeTexts([
+        Buffer.from("one"),
+        Buffer.from("%PDF-1.4 two"),
+        Buffer.from("three"),
+      ]);
+      expect(texts).toEqual([
+        "text of one",
+        "text of %PDF-1.4 two-page1\n\ntext of %PDF-1.4 two-page2",
+        "text of three",
+      ]);
+      expect(mocks.createWorker).toHaveBeenCalledTimes(1);
+      expect(mocks.pdfPagesToPng).toHaveBeenCalledTimes(1);
+    });
+
+    it("gives an empty text for a PDF that cannot be opened, and goes on with the other files", async () => {
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+      mocks.pdfPagesToPng.mockRejectedValue(new Error("password required"));
+      const ai = await initAI(BASE);
+      const texts = await ai.recognizeTexts([Buffer.from("%PDF-1.7 locked"), Buffer.from("two")]);
+      expect(texts).toEqual(["", "text of two"]);
+      expect(warn).toHaveBeenCalled();
+      expect(mocks.terminate).toHaveBeenCalledTimes(1);
+    });
+
+    it("does not touch the PDF engine for an image", async () => {
+      const ai = await initAI(BASE);
+      await ai.recognizeTexts([Buffer.from("one")]);
+      expect(mocks.pdfPagesToPng).not.toHaveBeenCalled();
     });
   });
 

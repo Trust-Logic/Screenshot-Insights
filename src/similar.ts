@@ -1,5 +1,5 @@
-// SPDX-FileCopyrightText: 2025-2026 Vasyl Zakharchenko
-// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 Vasyl Zakharchenko
+// SPDX-License-Identifier: APACHE 2.0
 
 import api, { route } from "@forge/api";
 import { inArray } from "drizzle-orm";
@@ -10,7 +10,7 @@ import {
   fetchAttachments,
   fetchIssueSummary,
   MAX_ATTACHMENT_BYTES,
-  imageAttachments,
+  documentAttachments,
 } from "./jira";
 import { createdSince, getWindowCutoff } from "./settings";
 import { compareIndexed, cosine, IndexedText, isRelevantMatch, StoredMatch } from "./textDiff";
@@ -52,7 +52,7 @@ interface SimilarMatch {
 }
 
 export interface SimilarResult {
-  /** Image attachments (PNG, JPEG) of this issue, and how many of them are not indexed yet. */
+  /** Attachments (PNG, JPEG, PDF) of this issue, and how many of them are not indexed yet. */
   imageCount: number;
   pending: number;
   matches: SimilarMatch[];
@@ -74,12 +74,12 @@ async function fetchLinkedKeys(issueKey: string): Promise<Set<string>> {
   return keys;
 }
 
-/** Screenshots of other issues that look like the ones of this issue (as the current user). */
+/** Images of other issues that look like the ones of this issue (as the current user). */
 export async function findSimilarMatches(issueKey: string): Promise<SimilarResult> {
-  // screenshots older than the admin's time window are not indexed, so they are not "pending"
+  // images older than the admin's time window are not indexed, so they are not "pending"
   const since = await getWindowCutoff();
   const images = createdSince(
-    imageAttachments(await fetchAttachments(issueKey, "user")).filter(
+    documentAttachments(await fetchAttachments(issueKey, "user")).filter(
       (a) => a.size <= MAX_ATTACHMENT_BYTES,
     ),
     since,

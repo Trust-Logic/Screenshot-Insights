@@ -1,5 +1,5 @@
-// SPDX-FileCopyrightText: 2025-2026 Vasyl Zakharchenko
-// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 Vasyl Zakharchenko
+// SPDX-License-Identifier: APACHE 2.0
 
 // Runs the real sidecar (Tesseract OCR, MiniLM and the cross-encoder) in a plain Node process, outside vitest, whose
 // module aliases replace both libraries with stubs. Reads one JSON request on stdin,
@@ -11,7 +11,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
-const root = join(tmpdir(), "screenshot-insights-ocr-sidecar");
+const root = join(tmpdir(), "similar-issue-finder-ocr-sidecar");
 const request = JSON.parse(readFileSync(0, "utf8"));
 const { initAI } = await import(pathToFileURL(join(root, "ai-lib/dist/dist/index.mjs")).href);
 const ai = await initAI(root);

@@ -1,5 +1,5 @@
-// SPDX-FileCopyrightText: 2025-2026 Vasyl Zakharchenko
-// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 Vasyl Zakharchenko
+// SPDX-License-Identifier: APACHE 2.0
 
 import React, { useEffect, useState } from "react";
 import Button from "@atlaskit/button/new";
@@ -10,7 +10,7 @@ import { Muted } from "./ui";
 /** The agent of manifest.yml (`rovo:agent`: its key and its name). */
 const AGENT = {
   type: "forge",
-  agentKey: "screenshot-insights-agent",
+  agentKey: "finder-agent",
   agentName: "Similar Issue Finder",
 } as const;
 

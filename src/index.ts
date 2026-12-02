@@ -1,5 +1,5 @@
-// SPDX-FileCopyrightText: 2025-2026 Vasyl Zakharchenko
-// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 Vasyl Zakharchenko
+// SPDX-License-Identifier: APACHE 2.0
 
 import Resolver, { Request } from "@forge/resolver";
 import api, { route } from "@forge/api";
@@ -82,7 +82,7 @@ resolver.define("linkIssue", async (req: Request<{ issueKey: string }>): Promise
 
 export const handler = resolver.getDefinitions();
 
-// Global page "Screenshot search": its own function, because it loads the models (embeddings, OCR)
+// Global page "Document search": its own function, because it loads the models (embeddings, OCR)
 // that must not share memory with the issue panel resolver.
 const MAX_QUERY_CHARS = 200;
 const MAX_QUERY_IMAGE_BYTES = 6 * 1024 * 1024;
@@ -176,8 +176,8 @@ export const handlerIndexQueue = async (event: { body: { issueKey?: string } }):
     try {
       const indexed = await indexIssue(issueKey);
       console.log(`Indexed ${indexed} new image(s) of ${issueKey}`);
-      // new screenshots changed the index: tell the admin page (nothing to tell for an issue
-      // update that brought no new screenshot, and that is the usual case)
+      // new images changed the index: tell the admin page (nothing to tell for an issue
+      // update that brought no new image, and that is the usual case)
       if (indexed > 0) await publishProgress();
     } catch (e) {
       // Forge SQL hides the reason in `debug`, which a plain log prints as [Object]

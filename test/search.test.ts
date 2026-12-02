@@ -164,7 +164,7 @@ describe("searchByText", () => {
       expect(results[0].textMatch).toBe(true);
     });
 
-    it("takes the rerank rank into account in the order", async () => {
+    it("lets the rerank rank outweigh the vector rank in the order", async () => {
       mocks.nearestImages.mockResolvedValue([
         { attachmentId: "a", distance: 0.1 },
         { attachmentId: "b", distance: 0.2 },
@@ -177,8 +177,23 @@ describe("searchByText", () => {
       );
       setDbResults([], [stored("a", "first"), stored("b", "second"), stored("c", "third")]);
       const { results } = await searchByText("payment problem");
-      // c gains what b loses, so c passes b
-      expect(results.map((r) => r.attachmentId)).toEqual(["a", "c", "b"]);
+      expect(results.map((r) => r.attachmentId)).toEqual(["c", "b", "a"]);
+    });
+
+    it("still ranks an image with the words of the query above a slightly better rerank", async () => {
+      mocks.nearestImages.mockResolvedValue([
+        { attachmentId: "fit", distance: 0.1 },
+        { attachmentId: "words", distance: 0.2 },
+      ]);
+      mocks.rerank.mockImplementation(async (_q: string, texts: string[]) =>
+        texts.map((t) => (t === "fits best" ? 3 : 2)),
+      );
+      setDbResults(
+        [{ attachmentId: "words" }],
+        [stored("fit", "fits best"), stored("words", "has checkout words")],
+      );
+      const { results } = await searchByText("checkout");
+      expect(results.map((r) => r.attachmentId)).toEqual(["words", "fit"]);
     });
 
     it("reads a long text in windows and takes the best one", async () => {
@@ -200,6 +215,26 @@ describe("searchByText", () => {
       const { results } = await searchByText("checkout");
       expect(results.map((r) => r.attachmentId)).toEqual(["a"]);
       expect(error).toHaveBeenCalled();
+      error.mockRestore();
+    });
+
+    it("uses the stricter semantic floor when the model fails: 0.25 is shown only with the model", async () => {
+      mocks.nearestImages.mockResolvedValue([
+        { attachmentId: "close", distance: 0.5 },
+        { attachmentId: "weak", distance: 0.75 },
+      ]);
+      setDbResults([], [stored("close"), stored("weak")]);
+      expect((await searchByText("payment problem")).results.map((r) => r.attachmentId)).toEqual([
+        "close",
+        "weak",
+      ]);
+
+      const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
+      mocks.rerank.mockRejectedValue(new Error("model missing"));
+      setDbResults([], [stored("close"), stored("weak")]);
+      expect((await searchByText("payment problem")).results.map((r) => r.attachmentId)).toEqual([
+        "close",
+      ]);
       error.mockRestore();
     });
 

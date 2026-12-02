@@ -1,5 +1,5 @@
-// SPDX-FileCopyrightText: 2025-2026 Vasyl Zakharchenko
-// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 Vasyl Zakharchenko
+// SPDX-License-Identifier: APACHE 2.0
 
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
@@ -156,6 +156,54 @@ describe("documents through the real OCR and embeddings", () => {
       for (const name of ["invoice.png", "invoice-scan.jpg", "contract.jpg"]) {
         expect(semantic(name, "pizza recipe"), name).toBeLessThan(0.3);
       }
+    });
+  });
+
+  describe("PDF (the pages are drawn and read like images)", () => {
+    const PDFS = ["invoice.pdf", "invoice-scan.pdf", "two-pages.pdf", "seven-pages.pdf"];
+    const read = new Map<string, string>();
+    beforeAll(() => {
+      const { ocr } = sidecar({ ocr: PDFS.map(fixture) });
+      PDFS.forEach((name, i) => read.set(name, ocr[i]));
+    }, 180_000);
+    const writtenInvoice = () => [
+      ...new Set(tokenize(readFileSync(fixture("invoice.svg"), "utf8").replace(/<[^>]+>/g, " "))),
+    ];
+    const recall = (name: string) => {
+      const found = new Set(tokenize(read.get(name)!));
+      const written = writtenInvoice();
+      return written.filter((w) => found.has(w)).length / written.length;
+    };
+
+    it("reads a PDF with vector text completely", () => {
+      expect(recall("invoice.pdf")).toBeGreaterThanOrEqual(0.95);
+      expect(read.get("invoice.pdf")).toContain("Total amount due: 1250.00 USD");
+    });
+
+    it("reads a PDF whose page is only a rough scan (an image, no text at all)", () => {
+      expect(recall("invoice-scan.pdf")).toBeGreaterThanOrEqual(0.9);
+    });
+
+    it("reads every page of a PDF and keeps the pages apart", () => {
+      const text = read.get("two-pages.pdf")!;
+      expect(text).toContain("Total amount due");
+      expect(text).toContain("SERVICE AGREEMENT");
+      expect(text.indexOf("Total amount due")).toBeLessThan(text.indexOf("SERVICE AGREEMENT"));
+    });
+
+    it("reads the first five pages of a long PDF and no more", () => {
+      const text = read.get("seven-pages.pdf")!;
+      for (const word of ["Alpha", "Bravo", "Charlie", "Delta", "Echo"]) {
+        expect(text).toContain(`Chapter ${word} begins here`);
+      }
+      for (const word of ["Foxtrot", "Golf"]) expect(text).not.toContain(word);
+    });
+
+    it("gives the same words as the image of the same page", () => {
+      const fromPdf = new Set(tokenize(read.get("invoice.pdf")!));
+      const fromImage = new Set(tokenize(doc("invoice.png").raw));
+      const shared = [...fromPdf].filter((w) => fromImage.has(w)).length;
+      expect(shared / fromImage.size).toBeGreaterThanOrEqual(0.9);
     });
   });
 

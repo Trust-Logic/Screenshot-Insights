@@ -1,5 +1,5 @@
-// SPDX-FileCopyrightText: 2025-2026 Vasyl Zakharchenko
-// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 Vasyl Zakharchenko
+// SPDX-License-Identifier: APACHE 2.0
 
 import { resolve } from "node:path";
 import { defineConfig } from "vitest/config";
@@ -10,6 +10,7 @@ export default defineConfig({
       // the sidecar's own dependencies are not needed (or installed) for the unit tests
       "@huggingface/transformers": resolve(import.meta.dirname, "test/stubs/transformers.ts"),
       "tesseract.js": resolve(import.meta.dirname, "test/stubs/tesseract.ts"),
+      "@hyzyla/pdfium/inline": resolve(import.meta.dirname, "test/stubs/pdfium.ts"),
     },
   },
   test: {

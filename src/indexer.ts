@@ -1,5 +1,5 @@
-// SPDX-FileCopyrightText: 2025-2026 Vasyl Zakharchenko
-// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 Vasyl Zakharchenko
+// SPDX-License-Identifier: APACHE 2.0
 
 import { createdSince, getWindowCutoff } from "./settings";
 import { inArray } from "drizzle-orm";
@@ -11,7 +11,7 @@ import {
   downloadAttachment,
   fetchAttachments,
   MAX_ATTACHMENT_BYTES,
-  imageAttachments,
+  documentAttachments,
 } from "./jira";
 import { chunkTexts, embeddingInput, extractErrorTokens, tokenize } from "./textDiff";
 
@@ -129,12 +129,12 @@ export async function indexFiles(
 }
 
 /**
- * Indexes the image attachments (PNG, JPEG) of an issue that are not in the index yet (OCR + embeddings).
+ * Indexes the attachments (PNG, JPEG, PDF) of an issue that are not in the index yet (OCR + embeddings).
  * Idempotent, so it is safe to run on every issue event. Returns the number of new images.
  */
 export async function indexIssue(issueKey: string): Promise<number> {
   const images = createdSince(
-    imageAttachments(await fetchAttachments(issueKey, "app")).filter(
+    documentAttachments(await fetchAttachments(issueKey, "app")).filter(
       (a) => a.size <= MAX_ATTACHMENT_BYTES,
     ),
     await getWindowCutoff(),
@@ -162,9 +162,9 @@ export async function indexIssue(issueKey: string): Promise<number> {
     })),
   );
   if (done.length > 0) {
-    // the hourly scan may have marked the same screenshot as a task before this event came
+    // the hourly scan may have marked the same image as a task before this event came
     await forgeSQL.delete(indexTask).where(inArray(indexTask.attachmentId, done));
-    // the panels of this issue and of the issues that have a match among the new screenshots
+    // the panels of this issue and of the issues that have a match among the new images
     await notifyIssuePanels(done);
   }
   return done.length;

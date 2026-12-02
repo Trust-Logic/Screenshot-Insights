@@ -1,5 +1,5 @@
-// SPDX-FileCopyrightText: 2025-2026 Vasyl Zakharchenko
-// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 Vasyl Zakharchenko
+// SPDX-License-Identifier: APACHE 2.0
 
 import api, { route } from "@forge/api";
 
@@ -44,11 +44,14 @@ export async function fetchIssueSummary(
   return { summary: body.fields?.summary ?? issueKey, status: body.fields?.status?.name ?? "" };
 }
 
-/** Image types the OCR reads: screenshots (PNG) and scans or photos (JPEG). */
-const IMAGE_TYPES = new Set(["image/png", "image/jpeg"]);
+/**
+ * What the OCR reads: PNG and JPEG images (documents, scans, photos, screenshots), and PDF (drawn page by page, see
+ * ai-lib/src/pdf.ts, and read the same way).
+ */
+const DOCUMENT_TYPES = new Set(["image/png", "image/jpeg", "application/pdf"]);
 
-export const imageAttachments = (attachments: JiraAttachment[]) =>
-  attachments.filter((a) => IMAGE_TYPES.has(a.mimeType));
+export const documentAttachments = (attachments: JiraAttachment[]) =>
+  attachments.filter((a) => DOCUMENT_TYPES.has(a.mimeType));
 
 export async function downloadAttachment(id: string, actor: Actor): Promise<Buffer> {
   const response = await client(actor).requestJira(route`/rest/api/3/attachment/content/${id}`);
