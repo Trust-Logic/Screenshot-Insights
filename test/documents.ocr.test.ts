@@ -1,5 +1,5 @@
-// SPDX-FileCopyrightText: 2025-2026 Vasyl Zakharchenko
-// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 Vasyl Zakharchenko
+// SPDX-License-Identifier: APACHE 2.0
 
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
@@ -38,14 +38,18 @@ const queryVectors = new Map<string, number[]>();
 const doc = (name: string): Doc => docs.get(name)!;
 
 /** The real sidecar runs in its own Node process (see test/helpers/sidecar.mjs). */
-function sidecar(request: { ocr?: string[]; embed?: string[] }) {
+function sidecar(request: {
+  ocr?: string[];
+  embed?: string[];
+  rerank?: { query: string; texts: string[] }[];
+}) {
   const out = execFileSync("node", [resolve(import.meta.dirname, "helpers/sidecar.mjs")], {
     input: JSON.stringify(request),
     encoding: "utf8",
     maxBuffer: 256 * 1024 * 1024,
   });
   const json = out.slice(out.lastIndexOf("@@RESULT@@") + "@@RESULT@@".length);
-  return JSON.parse(json) as { ocr: string[]; embed: number[][] };
+  return JSON.parse(json) as { ocr: string[]; embed: number[][]; rerank: number[][] };
 }
 
 /** The same steps as indexing: OCR, cleaned tokens, and the whole text plus its quarters embedded. */
@@ -152,6 +156,98 @@ describe("documents through the real OCR and embeddings", () => {
       for (const name of ["invoice.png", "invoice-scan.jpg", "contract.jpg"]) {
         expect(semantic(name, "pizza recipe"), name).toBeLessThan(0.3);
       }
+    });
+  });
+
+  describe("PDF (the pages are drawn and read like images)", () => {
+    const PDFS = ["invoice.pdf", "invoice-scan.pdf", "two-pages.pdf", "seven-pages.pdf"];
+    const read = new Map<string, string>();
+    beforeAll(() => {
+      const { ocr } = sidecar({ ocr: PDFS.map(fixture) });
+      PDFS.forEach((name, i) => read.set(name, ocr[i]));
+    }, 180_000);
+    const writtenInvoice = () => [
+      ...new Set(tokenize(readFileSync(fixture("invoice.svg"), "utf8").replace(/<[^>]+>/g, " "))),
+    ];
+    const recall = (name: string) => {
+      const found = new Set(tokenize(read.get(name)!));
+      const written = writtenInvoice();
+      return written.filter((w) => found.has(w)).length / written.length;
+    };
+
+    it("reads a PDF with vector text completely", () => {
+      expect(recall("invoice.pdf")).toBeGreaterThanOrEqual(0.95);
+      expect(read.get("invoice.pdf")).toContain("Total amount due: 1250.00 USD");
+    });
+
+    it("reads a PDF whose page is only a rough scan (an image, no text at all)", () => {
+      expect(recall("invoice-scan.pdf")).toBeGreaterThanOrEqual(0.9);
+    });
+
+    it("reads every page of a PDF and keeps the pages apart", () => {
+      const text = read.get("two-pages.pdf")!;
+      expect(text).toContain("Total amount due");
+      expect(text).toContain("SERVICE AGREEMENT");
+      expect(text.indexOf("Total amount due")).toBeLessThan(text.indexOf("SERVICE AGREEMENT"));
+    });
+
+    it("reads the first five pages of a long PDF and no more", () => {
+      const text = read.get("seven-pages.pdf")!;
+      for (const word of ["Alpha", "Bravo", "Charlie", "Delta", "Echo"]) {
+        expect(text).toContain(`Chapter ${word} begins here`);
+      }
+      for (const word of ["Foxtrot", "Golf"]) expect(text).not.toContain(word);
+    });
+
+    it("gives the same words as the image of the same page", () => {
+      const fromPdf = new Set(tokenize(read.get("invoice.pdf")!));
+      const fromImage = new Set(tokenize(doc("invoice.png").raw));
+      const shared = [...fromPdf].filter((w) => fromImage.has(w)).length;
+      expect(shared / fromImage.size).toBeGreaterThanOrEqual(0.9);
+    });
+  });
+
+  describe("rerank (cross-encoder)", () => {
+    // the same floor as MIN_RERANK in src/search.ts
+    const FLOOR = -8;
+    const asked = [
+      "cloud hosting payment",
+      "Have we already paid for cloud hosting?",
+      "total amount due",
+      "software maintenance services",
+      "contract terms",
+      "502 Bad Gateway",
+    ];
+    const scores = new Map<string, { invoice: number; contract: number }>();
+    beforeAll(() => {
+      const texts = [doc("invoice.jpg").raw, doc("contract.jpg").raw];
+      const { rerank } = sidecar({ rerank: asked.map((query) => ({ query, texts })) });
+      asked.forEach((q, i) => scores.set(q, { invoice: rerank[i][0], contract: rerank[i][1] }));
+    }, 180_000);
+    const of = (q: string) => scores.get(q)!;
+
+    it("reads the invoice as a fit and the contract as noise for the words of the invoice", () => {
+      expect(of("cloud hosting payment").invoice).toBeGreaterThan(FLOOR);
+      expect(of("cloud hosting payment").contract).toBeLessThan(FLOOR);
+      expect(of("total amount due").invoice).toBeGreaterThan(FLOOR);
+      expect(of("total amount due").contract).toBeLessThan(FLOOR);
+    });
+
+    it("keeps the invoice for a question put as a sentence, above the floor", () => {
+      expect(of("Have we already paid for cloud hosting?").invoice).toBeGreaterThan(FLOOR);
+      expect(of("Have we already paid for cloud hosting?").contract).toBeLessThan(FLOOR);
+    });
+
+    it("reads the contract as a fit and the invoice as noise for the words of the contract", () => {
+      expect(of("software maintenance services").contract).toBeGreaterThan(FLOOR);
+      expect(of("software maintenance services").invoice).toBeLessThan(FLOOR);
+      expect(of("contract terms").contract).toBeGreaterThan(FLOOR);
+      expect(of("contract terms").invoice).toBeLessThan(FLOOR);
+    });
+
+    it("finds nothing for words that are on neither page", () => {
+      expect(of("502 Bad Gateway").invoice).toBeLessThan(FLOOR);
+      expect(of("502 Bad Gateway").contract).toBeLessThan(FLOOR);
     });
   });
 

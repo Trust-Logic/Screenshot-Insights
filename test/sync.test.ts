@@ -81,7 +81,7 @@ describe("startDiscovery (the hourly trigger)", () => {
 });
 
 describe("discover", () => {
-  it("marks only the images (PNG, JPEG) of the window that are small enough and not indexed", async () => {
+  it("marks only the images and PDF files of the window that are small enough and not indexed", async () => {
     mocks.search.mockResolvedValue({
       issues: [
         {
@@ -91,6 +91,7 @@ describe("discover", () => {
             png("fresh"),
             png("scan", { mimeType: "image/jpeg" }),
             png("document", { mimeType: "application/pdf" }),
+            png("movie", { mimeType: "video/mp4" }),
             png("huge", { size: 9 * 1024 * 1024 }),
             png("old", { created: "2026-01-01T00:00:00.000+0000" }),
           ],
@@ -107,6 +108,7 @@ describe("discover", () => {
     expect(rows.map((r) => [r.attachmentId, r.issueKey])).toEqual([
       ["fresh", "KEY-1"],
       ["scan", "KEY-1"],
+      ["document", "KEY-1"],
     ]);
     expect(mocks.pushed).toEqual([]);
   });

@@ -1,5 +1,5 @@
-// SPDX-FileCopyrightText: 2025-2026 Vasyl Zakharchenko
-// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 Vasyl Zakharchenko
+// SPDX-License-Identifier: APACHE 2.0
 
 import { diffWords } from "diff";
 
@@ -30,7 +30,7 @@ function overlap(a: string[], b: string[]): number {
 
 export const cosine = (a: number[], b: number[]): number => a.reduce((s, x, i) => s + x * b[i], 0);
 
-// Thresholds are heuristics from a handful of screenshot pairs (same page 0.93 / 0.99,
+// Thresholds are heuristics from a handful of image pairs (same page 0.93 / 0.99,
 // another page of the same app 0.13 / 0.50), not a calibrated classifier.
 function judge(wordOverlap: number, semantic: number): Verdict {
   if (wordOverlap >= 0.7 && semantic >= 0.9) return "same";

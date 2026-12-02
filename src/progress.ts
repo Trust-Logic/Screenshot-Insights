@@ -1,5 +1,5 @@
-// SPDX-FileCopyrightText: 2025-2026 Vasyl Zakharchenko
-// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 Vasyl Zakharchenko
+// SPDX-License-Identifier: APACHE 2.0
 
 import { publishGlobal, signRealtimeToken } from "@forge/realtime";
 import { kvs } from "@forge/kvs";
@@ -32,7 +32,7 @@ const CHANNEL_CLAIMS = { scope: "admin" };
 /** `stalled`: tasks are waiting but no batch has reported for a while (it stopped or failed). */
 type ProgressStatus = "scanning" | "indexing" | "idle" | "stalled";
 
-/** Which background job failed: the scan that finds screenshots, or a batch that indexes them. */
+/** Which background job failed: the scan that finds images, or a batch that indexes them. */
 export type JobName = "scan" | "batch";
 
 interface LastError {
@@ -46,7 +46,7 @@ const errorKey = (job: JobName) => `index_last_error_${job}`;
 const MAX_MESSAGE_CHARS = 600;
 
 export interface Progress {
-  /** Screenshots of the look-back window that are in the index. */
+  /** Images of the look-back window that are in the index. */
   indexed: number;
   /** Tasks (`index_task`) waiting for indexing. */
   pending: number;

@@ -315,7 +315,7 @@ describe("SearchPage: Ask Rovo", () => {
   const input = () => screen.getByPlaceholderText(/total amount due/);
   const opened = {
     type: "forge",
-    agentKey: "screenshot-insights-agent",
+    agentKey: "finder-agent",
     agentName: "Similar Issue Finder",
   };
 

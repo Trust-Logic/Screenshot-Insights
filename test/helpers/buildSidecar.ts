@@ -1,5 +1,5 @@
-// SPDX-FileCopyrightText: 2025-2026 Vasyl Zakharchenko
-// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 Vasyl Zakharchenko
+// SPDX-License-Identifier: APACHE 2.0
 
 import { execFileSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, rmSync, symlinkSync } from "node:fs";
@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join, relative, resolve } from "node:path";
 
 /** Where the sidecar for this machine is built; test/helpers/sidecar.mjs reads it from here. */
-const SIDECAR_ROOT = join(tmpdir(), "screenshot-insights-ocr-sidecar");
+const SIDECAR_ROOT = join(tmpdir(), "similar-issue-finder-ocr-sidecar");
 
 const project = resolve(import.meta.dirname, "../..");
 

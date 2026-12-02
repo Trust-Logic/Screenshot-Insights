@@ -77,7 +77,7 @@ describe("the find-similar-issues action", () => {
     expect(mocks.findSimilarMatches).toHaveBeenCalledWith("KEY-1");
     expect(answer).toEqual({
       issueKey: "KEY-1",
-      screenshots: 2,
+      documents: 2,
       notIndexedYet: 1,
       similarIssues: [
         {
@@ -88,8 +88,8 @@ describe("the find-similar-issues action", () => {
           similarityPercent: 92,
           verdict: "same",
           sameErrorText: true,
-          screenshot: "a.png",
-          similarScreenshot: "b.png",
+          document: "a.png",
+          similarDocument: "b.png",
           alreadyLinked: false,
         },
         expect.objectContaining({
@@ -154,11 +154,11 @@ describe("the search-issues-by-text action", () => {
           summary: "Summary of KEY-1",
           status: "Done",
           link: "https://site.atlassian.net/browse/KEY-1",
-          screenshot: "KEY-1.png",
+          document: "KEY-1.png",
           textFound: true,
           foundInIssueText: false,
           similarityPercent: 50,
-          textOnScreenshot: "502 Bad Gateway",
+          textOnDocument: "502 Bad Gateway",
         },
         expect.objectContaining({
           issueKey: "KEY-2",
@@ -186,7 +186,7 @@ describe("the search-issues-by-text action", () => {
     };
     expect(answer.issues[0]).toMatchObject({
       issueKey: "KEY-3",
-      screenshot: null,
+      document: null,
       textFound: false,
       foundInIssueText: true,
     });

@@ -1,5 +1,5 @@
-// SPDX-FileCopyrightText: 2025-2026 Vasyl Zakharchenko
-// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 Vasyl Zakharchenko
+// SPDX-License-Identifier: APACHE 2.0
 
 // Bundles the Tesseract worker script into one file. In Node the OCR core loads its WebAssembly
 // binary from the directory of the bundle, so the core binaries are copied next to it. (The Node

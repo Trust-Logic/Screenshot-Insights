@@ -1,5 +1,5 @@
-// SPDX-FileCopyrightText: 2025-2026 Vasyl Zakharchenko
-// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 Vasyl Zakharchenko
+// SPDX-License-Identifier: APACHE 2.0
 
 import fs from "node:fs";
 import path from "node:path";
@@ -7,6 +7,8 @@ import path from "node:path";
 export interface Ai {
   recognizeTexts(images: Buffer[]): Promise<string[]>;
   getVector(text: string): Promise<number[]>;
+  /** Cross-encoder relevance of every text to the query (logit, in the order of `texts`). */
+  rerank(query: string, texts: string[]): Promise<number[]>;
 }
 
 let aiInitPromise: Promise<Ai> | null = null;

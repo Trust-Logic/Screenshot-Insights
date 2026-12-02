@@ -1,9 +1,9 @@
-// SPDX-FileCopyrightText: 2025-2026 Vasyl Zakharchenko
-// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 Vasyl Zakharchenko
+// SPDX-License-Identifier: APACHE 2.0
 
 import { kvs } from "@forge/kvs";
 
-/** How many months back screenshots are looked at; the choices of the admin page. */
+/** How many months back images are looked at; the choices of the admin page. */
 export const WINDOW_MONTH_OPTIONS = [3, 6, 9] as const;
 const DEFAULT_WINDOW_MONTHS = 3;
 

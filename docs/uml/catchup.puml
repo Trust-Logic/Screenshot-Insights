@@ -20,7 +20,7 @@ discover -> kvs : read the look-back window (3, 6 or 9 months)
 discover -> kvs : set index_scan (heartbeat)
 loop one page of 100 issues
   discover -> jira : JQL: updated >= window start AND attachments IS NOT EMPTY
-  discover -> sql : which PNG or JPEG attachments are not in image_index?
+  discover -> sql : which PNG, JPEG or PDF attachments are not in image_index?
   discover -> sql : INSERT IGNORE index_task (marks the missing ones)
   opt more pages
     discover -> dq : next page token

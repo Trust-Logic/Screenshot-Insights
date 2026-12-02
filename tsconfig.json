@@ -20,7 +20,8 @@
     "resolveJsonModule": true,
     "paths": {
       "@huggingface/transformers": ["./test/stubs/transformers.ts"],
-      "tesseract.js": ["./test/stubs/tesseract.ts"]
+      "tesseract.js": ["./test/stubs/tesseract.ts"],
+      "@hyzyla/pdfium/inline": ["./test/stubs/pdfium.ts"]
     },
     "isolatedModules": true,
     "removeComments": true,

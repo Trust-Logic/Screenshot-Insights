@@ -1,5 +1,5 @@
-// SPDX-FileCopyrightText: 2025-2026 Vasyl Zakharchenko
-// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 Vasyl Zakharchenko
+// SPDX-License-Identifier: APACHE 2.0
 
 import { fetchBaseUrl, fetchIssueSummary } from "./jira";
 import { describeError } from "./progress";
@@ -32,7 +32,7 @@ async function guarded<T>(name: string, run: () => Promise<T>): Promise<T | Fail
   }
 }
 
-/** Issues with a document or screenshot like the ones of this issue. */
+/** Issues with a document or image like the ones of this issue. */
 export const findSimilarIssuesAction = (payload: { issueKey?: string }) =>
   guarded("find-similar-issues", async () => {
     const issueKey = String(payload?.issueKey ?? "")
@@ -45,7 +45,7 @@ export const findSimilarIssuesAction = (payload: { issueKey?: string }) =>
     const [result, baseUrl] = await Promise.all([findSimilarMatches(issueKey), fetchBaseUrl()]);
     return {
       issueKey,
-      screenshots: result.imageCount,
+      documents: result.imageCount,
       notIndexedYet: result.pending,
       similarIssues: result.matches.map((m) => ({
         issueKey: m.issueKey,
@@ -55,14 +55,14 @@ export const findSimilarIssuesAction = (payload: { issueKey?: string }) =>
         similarityPercent: percent(m.similarity),
         verdict: m.verdict,
         sameErrorText: m.sameError,
-        screenshot: m.filename,
-        similarScreenshot: m.matchFilename,
+        document: m.filename,
+        similarDocument: m.matchFilename,
         alreadyLinked: m.alreadyLinked,
       })),
     };
   });
 
-/** Issues whose documents or screenshots contain the words (or the meaning) of the query. */
+/** Issues whose documents or images contain the words (or the meaning) of the query. */
 export const searchIssuesByTextAction = (payload: { query?: string }) =>
   guarded("search-issues-by-text", async () => {
     const query = String(payload?.query ?? "")
@@ -70,7 +70,7 @@ export const searchIssuesByTextAction = (payload: { query?: string }) =>
       .slice(0, MAX_QUERY_CHARS);
     if (!query) return { error: "Give the words to look for in the documents and screenshots" };
     const [{ results }, baseUrl] = await Promise.all([searchByText(query), fetchBaseUrl()]);
-    // the best screenshot per issue, in the order of the search
+    // the best document per issue, in the order of the search
     const seen = new Set<string>();
     const issues = [];
     for (const r of results) {
@@ -81,11 +81,11 @@ export const searchIssuesByTextAction = (payload: { query?: string }) =>
         summary: r.summary,
         status: r.status,
         link: linkOf(baseUrl, r.issueKey),
-        screenshot: r.filename || null,
+        document: r.filename || null,
         textFound: r.textMatch,
         foundInIssueText: r.issueTextMatch,
         similarityPercent: percent(r.similarity),
-        textOnScreenshot: r.snippet,
+        textOnDocument: r.snippet,
       });
       if (issues.length >= MAX_ISSUES) break;
     }

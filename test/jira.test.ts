@@ -16,7 +16,7 @@ import {
   fetchIssueSummary,
   JiraAttachment,
   MAX_ATTACHMENT_BYTES,
-  imageAttachments,
+  documentAttachments,
   searchIssuesByText,
   searchIssuesWithAttachments,
 } from "../src/jira";
@@ -41,15 +41,15 @@ beforeEach(() => {
   api.asUser.mockClear();
 });
 
-describe("imageAttachments", () => {
-  it("keeps PNG and JPEG images (screenshots and scans) only", () => {
+describe("documentAttachments", () => {
+  it("keeps PNG and JPEG images and PDF files (screenshots, scans, documents) only", () => {
     const list = [
       attachment({ id: "1" }),
       attachment({ id: "2", mimeType: "image/jpeg" }),
       attachment({ id: "3", mimeType: "application/pdf" }),
       attachment({ id: "4", mimeType: "image/gif" }),
     ];
-    expect(imageAttachments(list).map((a) => a.id)).toEqual(["1", "2"]);
+    expect(documentAttachments(list).map((a) => a.id)).toEqual(["1", "2", "3"]);
   });
 });
 

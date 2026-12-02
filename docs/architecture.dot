@@ -12,7 +12,7 @@ digraph Architecture {
     label=<<B>Jira Cloud</B>>; labeljust=l; fontsize=15; fontcolor="#0747A6";
     style="rounded,filled"; color="#4C9AFF"; fillcolor="#DEEBFF"; penwidth=1.6;
 
-    issue   [label=<<B>Issue</B><BR/><FONT POINT-SIZE="10">PNG / JPEG attachments</FONT>>, shape=folder, fillcolor="#FFFFFF", color="#0052CC"];
+    issue   [label=<<B>Issue</B><BR/><FONT POINT-SIZE="10">PNG / JPEG / PDF attachments</FONT>>, shape=folder, fillcolor="#FFFFFF", color="#0052CC"];
     events  [label=<<B>Issue events</B><BR/><FONT POINT-SIZE="10">created / updated</FONT>>, shape=cds, fillcolor="#FFFFFF", color="#0052CC"];
     api     [label=<<B>Jira REST API</B><BR/><FONT POINT-SIZE="10">attachments · issue links · text search (JQL)</FONT>>, fillcolor="#FFFFFF", color="#0052CC"];
   }
@@ -34,7 +34,7 @@ digraph Architecture {
     chat   [label=<<B>Rovo chat</B> / <B>Rovo Studio</B><BR/><FONT POINT-SIZE="10" COLOR="#6B778C">the model: understands the question,<BR/>picks the action, words the reply</FONT>>, fillcolor="#FFFFFF", color="#FF991F"];
     mcpc   [label=<<B>MCP client</B><BR/><FONT POINT-SIZE="10" COLOR="#6B778C">Claude, Cursor · OAuth, as the user<BR/>mcp.atlassian.com/forge/&lt;app id&gt;</FONT>>, shape=box, style="rounded,dashed,filled", fillcolor="#FFFFFF", color="#FF991F"];
     agent  [label=<<B>Agent</B> <FONT POINT-SIZE="10">rovo:agent</FONT><BR/><FONT POINT-SIZE="10" COLOR="#6B778C">role · conversation starters</FONT>>, fillcolor="#FFFFFF", color="#FF991F"];
-    skills [label=<<B>Skills</B> <FONT POINT-SIZE="10">rovo:skill (SKILL.md)</FONT><BR/><FONT POINT-SIZE="10" COLOR="#6B778C">find-duplicate-screenshots · screenshot-insights-help</FONT>>, shape=note, fillcolor="#FFFFFF", color="#FF991F"];
+    skills [label=<<B>Skills</B> <FONT POINT-SIZE="10">rovo:skill (SKILL.md)</FONT><BR/><FONT POINT-SIZE="10" COLOR="#6B778C">find-similar-docs · finder-help</FONT>>, shape=note, fillcolor="#FFFFFF", color="#FF991F"];
     mcp    [label=<<B>MCP server</B> <FONT POINT-SIZE="10">rovo:mcp</FONT><BR/><FONT POINT-SIZE="10" COLOR="#6B778C">the two actions as tools</FONT>>, fillcolor="#FFFFFF", color="#FF991F"];
   }
 
@@ -55,8 +55,9 @@ digraph Architecture {
       label=<<B>Local engines</B> <FONT POINT-SIZE="10">(bundled, no external APIs)</FONT>>; fontsize=12; fontcolor="#172B4D";
       style="rounded,dashed"; color="#97A0AF"; fillcolor="#FFFFFF";
 
-      ocr    [label=<<B>Tesseract OCR</B><BR/><FONT POINT-SIZE="10" COLOR="#6B778C">eng.traineddata</FONT>>, fillcolor="#FFF0B3", color="#FF991F"];
+      ocr    [label=<<B>Tesseract OCR</B><BR/><FONT POINT-SIZE="10" COLOR="#6B778C">eng.traineddata · PDF pages drawn by PDFium (WASM)</FONT>>, fillcolor="#FFF0B3", color="#FF991F"];
       llm    [label=<<B>MiniLM-L6-v2</B> <FONT POINT-SIZE="10">(ONNX, local)</FONT><BR/><FONT POINT-SIZE="10" COLOR="#6B778C">384-dim embeddings</FONT>>, fillcolor="#E6FCFF", color="#00B8D9"];
+      rerank [label=<<B>ms-marco-MiniLM</B> <FONT POINT-SIZE="10">(ONNX, local)</FONT><BR/><FONT POINT-SIZE="10" COLOR="#6B778C">cross-encoder rerank of text search</FONT>>, fillcolor="#E6FCFF", color="#00B8D9"];
     }
   }
 
@@ -91,6 +92,7 @@ digraph Architecture {
 
   search -> ocr   [label=" image\nquery", color="#00B8D9", fontcolor="#008DA6", penwidth=2, constraint=false];
   search -> llm   [label=" text query", color="#00B8D9", fontcolor="#008DA6", penwidth=2, constraint=false];
+  search -> rerank [label=" rerank\ncandidates", color="#00B8D9", fontcolor="#008DA6", penwidth=2, constraint=false];
   search -> idx   [label=" LIKE + vectors\n(RRF)", color="#0052CC", fontcolor="#0052CC", penwidth=2];
   search -> chunk [color="#0052CC", penwidth=2];
 

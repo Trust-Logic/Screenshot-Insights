@@ -1,5 +1,5 @@
-// SPDX-FileCopyrightText: 2025-2026 Vasyl Zakharchenko
-// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 Vasyl Zakharchenko
+// SPDX-License-Identifier: APACHE 2.0
 
 import { publishGlobal, signRealtimeToken } from "@forge/realtime";
 
@@ -15,7 +15,7 @@ import { publishGlobal, signRealtimeToken } from "@forge/realtime";
 const issueChannel = (issueKey: string) => `issue-index-${issueKey}`;
 const issueClaims = (issueKey: string) => ({ scope: "issue", issueKey });
 
-/** Tells the panel of the issue that its screenshots or its matches changed. Never throws. */
+/** Tells the panel of the issue that its images or its matches changed. Never throws. */
 export async function publishIssueIndexed(issueKey: string): Promise<void> {
   try {
     const signed = await signRealtimeToken(issueChannel(issueKey), issueClaims(issueKey), [

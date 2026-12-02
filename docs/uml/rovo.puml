@@ -12,7 +12,7 @@ database "Forge SQL index" as sql
 participant "Jira (as the user)" as jira
 
 User -> rovo : "is PROJ-1 a duplicate?" /\n"which issues show 502 Bad Gateway?"
-rovo -> skill : picks the skill by its description\n(find-duplicate-screenshots, screenshot-insights-help)
+rovo -> skill : picks the skill by its description\n(find-similar-docs, finder-help)
 rovo -> action : find-similar-issues { issueKey } /\nsearch-issues-by-text { query }
 note over rovo
   Rovo brings the context: the question,

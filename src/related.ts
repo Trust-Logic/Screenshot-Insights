@@ -1,5 +1,5 @@
-// SPDX-FileCopyrightText: 2025-2026 Vasyl Zakharchenko
-// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 Vasyl Zakharchenko
+// SPDX-License-Identifier: APACHE 2.0
 
 import { inArray } from "drizzle-orm";
 import { findCandidates } from "./candidates";
@@ -9,13 +9,13 @@ import { publishIssueIndexed } from "./issueEvents";
 import { getWindowCutoff } from "./settings";
 import { compareIndexed, cosine, isRelevantMatch } from "./textDiff";
 
-/** At most this many issues are told about one indexing, whatever the screenshots match. */
+/** At most this many issues are told about one indexing, whatever the images match. */
 const MAX_ISSUES = 25;
 
 /**
- * Tells the panels of the issues that a freshly indexed screenshot changes: its own issue, and the
- * issues that have a screenshot it matches (the same rule as the panel's own: `isRelevantMatch`),
- * because a panel that showed "no similar screenshots" has a match now. The events carry no data;
+ * Tells the panels of the issues that a freshly indexed image changes: its own issue, and the
+ * issues that have an image it matches (the same rule as the panel's own: `isRelevantMatch`),
+ * because a panel that showed "no similar images" has a match now. The events carry no data;
  * a panel asks `findSimilar` again. Never throws: telling the panels must not stop indexing.
  */
 export async function notifyIssuePanels(attachmentIds: string[]): Promise<void> {
