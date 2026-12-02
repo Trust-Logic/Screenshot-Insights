@@ -143,20 +143,19 @@ The diagrams above are PlantUML (`docs/uml/*.puml`) rendered to SVG next to the 
 
 The memory limits of Forge functions drive the layout. One bundle, several functions (`manifest.yml`). The functions that load the OCR or the models (`searchResolver`, `agentSearch`, `indexConsumer`, `indexBatchConsumer`) are set to the most memory Forge allows, 1024 MB (`runtime.memoryMB`; the default is 512 MB, and more memory also gives more CPU), and the panel and the light functions keep the default:
 
-| Function             | Handler                       | Purpose                                                                                      |
-| -------------------- | ----------------------------- | -------------------------------------------------------------------------------------------- |
-| `resolver`           | `index.handler`               | Issue panel: similar-document lookup. **Never loads the AI models.**                         |
-| `searchResolver`     | `index.handlerSearch`         | Global page: embeddings + OCR of the query.                                                  |
-| `agentFindSimilar`   | `index.handlerAgentSimilar`   | Rovo action: similar issues of an issue (reads the index, no models).                        |
-| `agentSearch`        | `index.handlerAgentSearch`    | Rovo action: search by words (embeds the query and reranks, so the models are loaded).       |
-| `adminResolver`      | `index.handlerAdmin`          | Admin / configure page: reads and saves the settings.                                        |
-| `onIssueEvent`       | `index.handlerIssueEvent`     | Light trigger, only enqueues the issue.                                                      |
-| `indexConsumer`      | `index.handlerIndexQueue`     | OCR + embeddings, writes the index (300 s timeout).                                          |
-| `onSchedule`         | `index.handlerSchedule`       | Hourly scheduled trigger: puts a scan on the `discover-queue`.                               |
-| `discoverConsumer`   | `index.handlerDiscover`       | Finds the images that are not indexed and marks them as `index_task` rows.                   |
-| `indexBatchConsumer` | `index.handlerIndexBatch`     | Indexes one batch of tasks, then queues the next batch after a pause.                        |
-| `runSchemaMigration` | `index.handlerMigration`      | Applies migrations on app install/upgrade.                                                   |
-| `dropMigrations`     | `index.handlerDropMigrations` | **Temporary**, until there is a production version: drops every table (never in production). |
+| Function             | Handler                     | Purpose                                                                                                                            |
+| -------------------- | --------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| `resolver`           | `index.handler`             | Issue panel: similar-document lookup. **Never loads the AI models.**                                                               |
+| `searchResolver`     | `index.handlerSearch`       | Global page: embeddings + OCR of the query.                                                                                        |
+| `agentFindSimilar`   | `index.handlerAgentSimilar` | Rovo action: similar issues of an issue (reads the index, no models).                                                              |
+| `agentSearch`        | `index.handlerAgentSearch`  | Rovo action: search by words (embeds the query and reranks, so the models are loaded).                                             |
+| `adminResolver`      | `index.handlerAdmin`        | Admin / configure page: reads and saves the settings.                                                                              |
+| `onIssueEvent`       | `index.handlerIssueEvent`   | Light trigger, only enqueues the issue.                                                                                            |
+| `indexConsumer`      | `index.handlerIndexQueue`   | OCR + embeddings, writes the index (300 s timeout).                                                                                |
+| `onSchedule`         | `index.handlerSchedule`     | Hourly scheduled trigger: puts a scan on the `discover-queue`.                                                                     |
+| `discoverConsumer`   | `index.handlerDiscover`     | Finds the images that are not indexed and marks them as `index_task` rows.                                                         |
+| `indexBatchConsumer` | `index.handlerIndexBatch`   | Indexes one batch of tasks, then queues the next batch after a pause.                                                              |
+| `runSchemaMigration` | `index.handlerMigration`    | Applies migrations on app install/upgrade, and every hour (a scheduled trigger), so a migration that failed is repeated by itself. |
 
 Other details:
 

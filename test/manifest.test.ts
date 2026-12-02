@@ -137,3 +137,30 @@ describe("the memory of the functions", () => {
     }
   });
 });
+
+describe("the triggers that apply the schema migrations", () => {
+  const scheduled = (manifest.modules.scheduledTrigger ?? []) as {
+    key: string;
+    function: string;
+    interval: string;
+  }[];
+  const events = (manifest.modules.trigger ?? []) as { function: string; events: string[] }[];
+
+  it("applies them every hour, with a scheduled trigger", () => {
+    const trigger = scheduled.find((t) => t.function === "runSchemaMigration");
+    expect(trigger?.interval).toBe("hour");
+  });
+
+  it("still applies them when the app is installed or upgraded", () => {
+    const trigger = events.find((t) => t.function === "runSchemaMigration");
+    expect(trigger?.events).toEqual(["avi:forge:installed:app", "avi:forge:upgraded:app"]);
+  });
+
+  it("only runs functions that exist", () => {
+    for (const trigger of scheduled) expect(functions).toContain(trigger.function);
+  });
+
+  it("keeps the hourly scan of the images", () => {
+    expect(scheduled.find((t) => t.function === "onSchedule")?.interval).toBe("hour");
+  });
+});
