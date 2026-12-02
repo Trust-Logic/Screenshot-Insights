@@ -28,7 +28,6 @@ const match = (over: Record<string, unknown> = {}) => ({
   sameError: false,
   removed: [],
   added: [],
-  alreadyLinked: false,
   ...over,
 });
 const result = (over: Record<string, unknown> = {}) => ({
@@ -149,33 +148,11 @@ describe("SimilarImages: actions", () => {
     expect(bridge.router.navigate).toHaveBeenCalledWith("/browse/KEY-2");
   });
 
-  it("links the issues and looks again", async () => {
-    const user = userEvent.setup();
+  it("has no button that changes the issues: the panel only reads and opens", async () => {
     render(<SimilarImages />);
-    await user.click(await screen.findByRole("button", { name: "Link as related" }));
-    expect(bridge.invoke).toHaveBeenCalledWith("linkIssue", { issueKey: "KEY-2" });
-    await waitFor(() => expect(calls("findSimilar")).toHaveLength(2));
-  });
-
-  it("shows the link is there once it exists", async () => {
-    similar = () => result({ matches: [match({ alreadyLinked: true })] });
-    render(<SimilarImages />);
-    expect(await screen.findByText("Already linked to this issue")).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Link as related" })).not.toBeInTheDocument();
-  });
-
-  it("shows why linking failed and keeps the match", async () => {
-    const user = userEvent.setup();
-    bridge.invoke.mockImplementation(async (name: string) => {
-      if (name === "findSimilar") return similar();
-      if (name === "linkIssue") throw new Error("Could not link the issues (403)");
-      return undefined;
-    });
-    render(<SimilarImages />);
-    await user.click(await screen.findByRole("button", { name: "Link as related" }));
-    expect(await screen.findByText("Something went wrong")).toBeInTheDocument();
-    expect(screen.getByText("Could not link the issues (403)")).toBeInTheDocument();
-    expect(screen.getByText(/Same page in KEY-2/)).toBeInTheDocument();
+    await screen.findByRole("button", { name: "Open KEY-2" });
+    expect(screen.queryByRole("button", { name: /link/i })).not.toBeInTheDocument();
+    expect(bridge.invoke).not.toHaveBeenCalledWith("linkIssue", expect.anything());
   });
 });
 

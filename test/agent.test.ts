@@ -25,7 +25,6 @@ const match = (over: Record<string, unknown> = {}) => ({
   sameError: true,
   filename: "a.png",
   matchFilename: "b.png",
-  alreadyLinked: false,
   ...over,
 });
 
@@ -71,7 +70,7 @@ describe("the find-similar-issues action", () => {
     mocks.findSimilarMatches.mockResolvedValue({
       imageCount: 2,
       pending: 1,
-      matches: [match(), match({ issueKey: "KEY-3", alreadyLinked: true, sameError: false })],
+      matches: [match(), match({ issueKey: "KEY-3", sameError: false })],
     });
     const answer = await findSimilarIssuesAction({ issueKey: " key-1 " });
     expect(mocks.findSimilarMatches).toHaveBeenCalledWith("KEY-1");
@@ -90,11 +89,9 @@ describe("the find-similar-issues action", () => {
           sameErrorText: true,
           document: "a.png",
           similarDocument: "b.png",
-          alreadyLinked: false,
         },
         expect.objectContaining({
           issueKey: "KEY-3",
-          alreadyLinked: true,
           sameErrorText: false,
         }),
       ],

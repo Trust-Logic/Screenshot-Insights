@@ -239,26 +239,6 @@ describe("issue panel resolver", () => {
     await expect(invoke(handler, "scanIssue", {}, {})).rejects.toThrow("issue panel");
   });
 
-  it("links the issues with a Relates link", async () => {
-    mocks.requestJira.mockResolvedValue(respond({}));
-    await invoke(handler, "linkIssue", { issueKey: "KEY-2" }, issue("KEY-1"));
-    const [route, init] = mocks.requestJira.mock.calls[0];
-    expect(String((route as { value: string }).value)).toContain("/rest/api/3/issueLink");
-    expect(init.method).toBe("POST");
-    expect(JSON.parse(init.body)).toEqual({
-      type: { name: "Relates" },
-      inwardIssue: { key: "KEY-2" },
-      outwardIssue: { key: "KEY-1" },
-    });
-  });
-
-  it("fails when the link cannot be created", async () => {
-    mocks.requestJira.mockResolvedValue(respond({}, false, 403));
-    await expect(
-      invoke(handler, "linkIssue", { issueKey: "KEY-2" }, issue("KEY-1")),
-    ).rejects.toThrow("Could not link the issues (403)");
-  });
-
   describe("findSimilar", () => {
     const recent = new Date().toISOString();
     const png = (id: string, over: Record<string, unknown> = {}) => ({
@@ -323,9 +303,6 @@ describe("issue panel resolver", () => {
         },
       ]);
       mocks.fetchIssueSummary.mockResolvedValue({ summary: "Same screen", status: "Open" });
-      mocks.requestJira.mockResolvedValue(
-        respond({ fields: { issuelinks: [{ outwardIssue: { key: "KEY-2" } }] } }),
-      );
 
       const result = (await invoke(handler, "findSimilar", {}, issue("KEY-1"))) as {
         imageCount: number;
@@ -338,11 +315,12 @@ describe("issue panel resolver", () => {
         issueKey: "KEY-2",
         summary: "Same screen",
         verdict: "same",
-        alreadyLinked: true,
         attachmentId: "a1",
         matchAttachmentId: "b1",
       });
       expect(mocks.findCandidates.mock.calls[0][1]).toBe("KEY-1");
+      // the panel only reads: no request to Jira changes or even asks for the links of the issue
+      expect(mocks.requestJira).not.toHaveBeenCalled();
     });
 
     it("drops a match in an issue the user cannot see", async () => {
@@ -368,7 +346,6 @@ describe("issue panel resolver", () => {
         },
       ]);
       mocks.fetchIssueSummary.mockResolvedValue(null);
-      mocks.requestJira.mockResolvedValue(respond({ fields: { issuelinks: [] } }));
       const result = (await invoke(handler, "findSimilar", {}, issue())) as { matches: unknown[] };
       expect(result.matches).toEqual([]);
     });

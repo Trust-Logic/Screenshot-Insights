@@ -65,21 +65,6 @@ resolver.define("scanIssue", async (req: Request): Promise<void> => {
   await enqueueIndexing(getIssueKey(req));
 });
 
-resolver.define("linkIssue", async (req: Request<{ issueKey: string }>): Promise<void> => {
-  const response = await api.asUser().requestJira(route`/rest/api/3/issueLink`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      type: { name: "Relates" },
-      inwardIssue: { key: req.payload.issueKey },
-      outwardIssue: { key: getIssueKey(req) },
-    }),
-  });
-  if (!response.ok) {
-    throw new Error(`Could not link the issues (${response.status})`);
-  }
-});
-
 export const handler = resolver.getDefinitions();
 
 // Global page "Document search": its own function, because it loads the models (embeddings, OCR)

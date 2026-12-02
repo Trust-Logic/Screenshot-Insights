@@ -67,3 +67,7 @@ docs/video/SCRIPT.md
 docs/video/demo.mp4
 docs/video/demo-rovo.mp4
 docs/video/build_video.py
+docs/video/tts/
+docs/video/setup_tts.sh
+docs/video/tts_kokoro.py
+docs/video/make_demo_clip.sh
