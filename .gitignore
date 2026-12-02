@@ -71,3 +71,5 @@ docs/video/tts/
 docs/video/setup_tts.sh
 docs/video/tts_kokoro.py
 docs/video/make_demo_clip.sh
+# the text of the hackathon submission stays local
+SUBMISSION.md

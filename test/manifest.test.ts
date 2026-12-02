@@ -110,3 +110,30 @@ describe("the Rovo modules of the manifest", () => {
     });
   });
 });
+
+describe("the memory of the functions", () => {
+  const modules = (manifest.modules.function ?? []) as {
+    key: string;
+    runtime?: { memoryMB?: number };
+  }[];
+  // the functions that load the OCR or the models: embeddings, rerank, OCR, PDF pages
+  const heavy = ["searchResolver", "agentSearch", "indexConsumer", "indexBatchConsumer"];
+
+  it.each(heavy)("gives %s the most memory Forge allows (1024 MB)", (key) => {
+    expect(modules.find((m) => m.key === key)?.runtime?.memoryMB).toBe(1024);
+  });
+
+  it("keeps every set value inside the range of Forge (128 to 1024 MB)", () => {
+    for (const { key, runtime } of modules) {
+      if (runtime?.memoryMB === undefined) continue;
+      expect(runtime.memoryMB, key).toBeGreaterThanOrEqual(128);
+      expect(runtime.memoryMB, key).toBeLessThanOrEqual(1024);
+    }
+  });
+
+  it("does not give the panel and the light functions more than they need", () => {
+    for (const key of ["resolver", "adminResolver", "onIssueEvent", "onSchedule"]) {
+      expect(modules.find((m) => m.key === key)?.runtime, key).toBeUndefined();
+    }
+  });
+});

@@ -141,7 +141,7 @@ The diagrams above are PlantUML (`docs/uml/*.puml`) rendered to SVG next to the 
 
 ## Architecture notes
 
-The memory limits of Forge functions drive the layout. One bundle, several functions (`manifest.yml`):
+The memory limits of Forge functions drive the layout. One bundle, several functions (`manifest.yml`). The functions that load the OCR or the models (`searchResolver`, `agentSearch`, `indexConsumer`, `indexBatchConsumer`) are set to the most memory Forge allows, 1024 MB (`runtime.memoryMB`; the default is 512 MB, and more memory also gives more CPU), and the panel and the light functions keep the default:
 
 | Function             | Handler                   | Purpose                                                                    |
 | -------------------- | ------------------------- | -------------------------------------------------------------------------- |

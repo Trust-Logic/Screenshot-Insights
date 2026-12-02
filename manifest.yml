@@ -147,15 +147,19 @@ modules:
     # issue panel: SQL reads (the AI models are never loaded here)
     - key: resolver
       handler: index.handler
-    # global page: embeddings + OCR of the query
+    # global page: embeddings + OCR of the query (the models need memory: 1024 MB is the maximum)
     - key: searchResolver
       handler: index.handlerSearch
+      runtime:
+        memoryMB: 1024
     # Rovo action: similar issues of an issue (reads the index, no models)
     - key: agentFindSimilar
       handler: index.handlerAgentSimilar
     # Rovo action: search by words (embeds the query, so the models are loaded)
     - key: agentSearch
       handler: index.handlerAgentSearch
+      runtime:
+        memoryMB: 1024
     # admin / configure page: reads and saves the settings
     - key: adminResolver
       handler: index.handlerAdmin
@@ -166,6 +170,8 @@ modules:
     - key: indexConsumer
       handler: index.handlerIndexQueue
       timeoutSeconds: 300
+      runtime:
+        memoryMB: 1024
     # hourly: only puts a scan on the discover queue
     - key: onSchedule
       handler: index.handlerSchedule
@@ -177,6 +183,8 @@ modules:
     - key: indexBatchConsumer
       handler: index.handlerIndexBatch
       timeoutSeconds: 300
+      runtime:
+        memoryMB: 1024
     - key: runSchemaMigration
       handler: index.handlerMigration
     - key: dropMigrations
