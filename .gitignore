@@ -61,3 +61,8 @@ coverage/
 
 # generated video and voice-over (python3 docs/video/build_video.py)
 docs/video/render/
+docs/video/demo-files/
+docs/video/RECORDING.md
+docs/video/SCRIPT.md
+docs/video/demo.mp4
+docs/video/demo-rovo.mp4
