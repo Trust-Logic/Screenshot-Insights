@@ -176,13 +176,22 @@ export const SearchPage = () => {
     return () => window.removeEventListener("paste", onPaste);
   });
 
+  // the question follows the last search by words (not what is typed after it), else a general one
+  const rovoPrompt = () =>
+    mode === "text" && searched
+      ? `Which issues have a document or screenshot with the words "${searched}"?`
+      : "Have we seen this document or error before?";
+
   const words = mode === "text" ? query.toLowerCase().split(/\s+/).filter(Boolean) : [];
 
   return (
     <Box padding="space.200">
       <Stack space="space.200">
         <Stack space="space.050">
-          <Heading size="large">Similar Issue Finder</Heading>
+          <Inline spread="space-between" alignBlock="center">
+            <Heading size="large">Similar Issue Finder</Heading>
+            <AskRovo getPrompt={rovoPrompt} />
+          </Inline>
           <Muted>
             Search the text of documents and screenshots (read with OCR) and of issues: by words and
             by meaning, or by another scan or screenshot.
@@ -274,15 +283,6 @@ export const SearchPage = () => {
             {response.results.map((r) => (
               <ResultCard key={r.attachmentId || r.issueKey} result={r} words={words} />
             ))}
-            {mode === "text" && (
-              <Inline>
-                <AskRovo
-                  getPrompt={() =>
-                    `Which issues have a document or screenshot with the words "${searched}"?`
-                  }
-                />
-              </Inline>
-            )}
           </Stack>
         )}
       </Stack>

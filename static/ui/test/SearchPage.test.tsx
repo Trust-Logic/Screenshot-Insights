@@ -349,12 +349,25 @@ describe("SearchPage: Ask Rovo", () => {
     expect(screen.queryByRole("button", { name: "Ask Rovo" })).not.toBeInTheDocument();
   });
 
-  it("is not there for a search by screenshot", async () => {
+  it("is there before any search, with a general question", async () => {
+    bridge.rovo.isEnabled.mockResolvedValue(true);
+    const user = userEvent.setup();
+    render(<SearchPage />);
+    await user.click(await screen.findByRole("button", { name: "Ask Rovo" }));
+    expect(bridge.rovo.open).toHaveBeenCalledWith(
+      expect.objectContaining({ prompt: "Have we seen this document or error before?" }),
+    );
+  });
+
+  it("asks the general question after a search by screenshot", async () => {
     bridge.rovo.isEnabled.mockResolvedValue(true);
     const user = userEvent.setup();
     render(<SearchPage />);
     await user.upload(fileInput(), image());
     await screen.findByText("KEY-1 · Dashboard fails to load");
-    expect(screen.queryByRole("button", { name: "Ask Rovo" })).not.toBeInTheDocument();
+    await user.click(await screen.findByRole("button", { name: "Ask Rovo" }));
+    expect(bridge.rovo.open).toHaveBeenCalledWith(
+      expect.objectContaining({ prompt: "Have we seen this document or error before?" }),
+    );
   });
 });

@@ -161,6 +161,10 @@ export const SimilarImages = () => {
 
   return (
     <Stack space="space.100">
+      <Inline spread="space-between" alignBlock="center">
+        <Muted>Documents and screenshots like the ones of this issue</Muted>
+        <AskRovo getPrompt={rovoPrompt} />
+      </Inline>
       {result.pending > 0 && (
         <Note tone="discovery" loading title="Reading new documents and screenshots…">
           <Inline space="space.100" alignBlock="center">
@@ -182,9 +186,6 @@ export const SimilarImages = () => {
           No similar documents or screenshots found in other issues.
         </Note>
       )}
-      <Inline>
-        <AskRovo getPrompt={rovoPrompt} />
-      </Inline>
     </Stack>
   );
 };

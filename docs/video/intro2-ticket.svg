@@ -10,7 +10,7 @@
 <text x="960" y="105" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="64" font-weight="800" fill="#172B4D" text-anchor="middle">The ticket is saved. The document is just a picture.</text>
 <text x="960" y="165" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="32" font-weight="400" fill="#42526E" text-anchor="middle">Jira keeps the title, the description and the file. The words on the page are not stored as text.</text>
 <g filter="url(#sh)"><rect x="90" y="230" width="830" height="520" rx="18" fill="#fff" stroke="#C1C7D0" stroke-width="2"/></g>
-<text x="130" y="285" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="26" font-weight="800" fill="#0747A6" text-anchor="start">KEY-388</text>
+<text x="130" y="285" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="26" font-weight="800" fill="#0747A6" text-anchor="start">KEY-4</text>
 <rect x="730" y="253" width="160" height="42" rx="21" fill="#E3FCEF"/><text x="810" y="282" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="24" font-weight="800" fill="#006644" text-anchor="middle">✓ Saved</text>
 <rect x="130" y="315" width="750" height="2" fill="#EBECF0"/>
 <text x="130" y="372" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="22" font-weight="700" fill="#6B778C" text-anchor="start">Summary</text>
