@@ -5,26 +5,28 @@ modules:
       resolver:
         function: resolver
       title: Screenshot Insights
-      icon: https://developer.atlassian.com/platform/forge/images/icons/issue-panel-icon.svg
+      icon: resource:main;icon-144.png
   jira:globalPage:
     - key: screenshot-search-page
       resource: main
       resolver:
         function: searchResolver
       title: Screenshot Insights Search
-      icon: https://developer.atlassian.com/platform/forge/images/icons/issue-panel-icon.svg
+      icon: resource:main;icon-144.png
   jira:adminPage:
     - key: screenshot-insights-admin-conf
       resource: main
       resolver:
         function: adminResolver
       title: Screenshot Insights
+      icon: resource:main;icon-144.png
       useAsConfig: true
     - key: screenshot-insights-admin
       resource: main
       resolver:
         function: adminResolver
       title: Screenshot Insights
+      icon: resource:main;icon-144.png
   rovo:agent:
     - key: screenshot-insights-agent
       name: Screenshot Insights
