@@ -299,6 +299,8 @@ The admin page shows the progress of the catch-up job: **indexed** (images of th
 
 ## Permissions (scopes)
 
+What is processed and stored, and for how long, is described in the [Privacy Policy](PRIVACY.md).
+
 Declared in `manifest.yml` under `permissions.scopes`. The app only **reads** Jira (it has no write scope and never changes an issue, adds a link or a comment). It asks for nothing else, and no data leaves Atlassian (no `external` egress).
 
 | Scope                  | Why it is needed                                                                                                                                                                                                                                                                                              |
