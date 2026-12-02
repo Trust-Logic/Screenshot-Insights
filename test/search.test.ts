@@ -4,6 +4,7 @@ import { recordedQueries, setDbResults, stepArgs } from "./helpers/db";
 const mocks = vi.hoisted(() => ({
   recognizeTexts: vi.fn(),
   getVector: vi.fn(),
+  rerank: vi.fn(),
   findCandidates: vi.fn(),
   nearestChunks: vi.fn(),
   nearestImages: vi.fn(),
@@ -13,7 +14,11 @@ const mocks = vi.hoisted(() => ({
 }));
 vi.mock("../src/db", async () => ({ forgeSQL: (await import("./helpers/db")).forgeSQL }));
 vi.mock("../src/ai", () => ({
-  getAi: async () => ({ recognizeTexts: mocks.recognizeTexts, getVector: mocks.getVector }),
+  getAi: async () => ({
+    recognizeTexts: mocks.recognizeTexts,
+    getVector: mocks.getVector,
+    rerank: mocks.rerank,
+  }),
 }));
 vi.mock("../src/candidates", () => ({ findCandidates: mocks.findCandidates }));
 vi.mock("../src/vectorSearch", () => ({
@@ -42,6 +47,10 @@ const info = { summary: "Checkout fails", status: "Open" };
 beforeEach(() => {
   mocks.recognizeTexts.mockReset();
   mocks.getVector.mockReset().mockResolvedValue([0.1, 0.2]);
+  // by default every text is a fair match for the query
+  mocks.rerank
+    .mockReset()
+    .mockImplementation(async (_q: string, texts: string[]) => texts.map(() => 2));
   mocks.findCandidates.mockReset().mockResolvedValue([]);
   mocks.nearestChunks.mockReset().mockResolvedValue([]);
   mocks.nearestImages.mockReset().mockResolvedValue([]);
@@ -112,6 +121,95 @@ describe("searchByText", () => {
     setDbResults([{ attachmentId: "a" }], [stored("a"), stored("b")]);
     const { results } = await searchByText("checkout");
     expect(results.map((r) => r.attachmentId)).toEqual(["a", "b"]);
+  });
+
+  describe("rerank", () => {
+    it("asks the cross-encoder about the query and the text of each image", async () => {
+      mocks.nearestImages.mockResolvedValue([{ attachmentId: "a", distance: 0.2 }]);
+      setDbResults([], [stored("a", "Cloud hosting, monthly plan 480.00 USD")]);
+      await searchByText("cloud hosting payment");
+      expect(mocks.rerank).toHaveBeenCalledWith("cloud hosting payment", [
+        "Cloud hosting, monthly plan 480.00 USD",
+      ]);
+    });
+
+    it("drops an image found only by meaning when it does not fit the query", async () => {
+      mocks.nearestImages.mockResolvedValue([
+        { attachmentId: "invoice", distance: 0.3 },
+        { attachmentId: "contract", distance: 0.35 },
+      ]);
+      mocks.rerank.mockResolvedValue([4.1, -10.3]);
+      setDbResults([], [stored("invoice", "invoice text"), stored("contract", "contract text")]);
+      const { results } = await searchByText("cloud hosting payment");
+      expect(results.map((r) => r.attachmentId)).toEqual(["invoice"]);
+    });
+
+    it("keeps a question-like fit (-2.5) and drops the noise floor (-8 and below)", async () => {
+      mocks.nearestImages.mockResolvedValue([
+        { attachmentId: "fit", distance: 0.3 },
+        { attachmentId: "edge", distance: 0.3 },
+        { attachmentId: "noise", distance: 0.3 },
+      ]);
+      mocks.rerank.mockResolvedValue([-2.5, -8, -8.01]);
+      setDbResults([], [stored("fit"), stored("edge"), stored("noise")]);
+      const { results } = await searchByText("have we already paid");
+      expect(results.map((r) => r.attachmentId).sort()).toEqual(["edge", "fit"]);
+    });
+
+    it("keeps an image whose text contains the words, whatever the model says", async () => {
+      mocks.rerank.mockResolvedValue([-11]);
+      setDbResults([{ attachmentId: "a" }], [stored("a", "502 Bad Gateway")]);
+      const { results } = await searchByText("bad gateway");
+      expect(results.map((r) => r.attachmentId)).toEqual(["a"]);
+      expect(results[0].textMatch).toBe(true);
+    });
+
+    it("takes the rerank rank into account in the order", async () => {
+      mocks.nearestImages.mockResolvedValue([
+        { attachmentId: "a", distance: 0.1 },
+        { attachmentId: "b", distance: 0.2 },
+        { attachmentId: "c", distance: 0.3 },
+      ]);
+      // by vector: a, b, c. The cross-encoder reads them the other way round: c, b, a.
+      const score: Record<string, number> = { first: 0, second: 3, third: 6 };
+      mocks.rerank.mockImplementation(async (_q: string, texts: string[]) =>
+        texts.map((t) => score[t]),
+      );
+      setDbResults([], [stored("a", "first"), stored("b", "second"), stored("c", "third")]);
+      const { results } = await searchByText("payment problem");
+      // c gains what b loses, so c passes b
+      expect(results.map((r) => r.attachmentId)).toEqual(["a", "c", "b"]);
+    });
+
+    it("reads a long text in windows and takes the best one", async () => {
+      const long = `${"x ".repeat(900)}${"y ".repeat(900)}`; // 3600 chars, two windows
+      mocks.nearestImages.mockResolvedValue([{ attachmentId: "a", distance: 0.3 }]);
+      mocks.rerank.mockImplementation(async (_q: string, texts: string[]) => {
+        expect(texts).toHaveLength(2);
+        return [-11, 3];
+      });
+      setDbResults([], [stored("a", long)]);
+      const { results } = await searchByText("payment problem");
+      expect(results.map((r) => r.attachmentId)).toEqual(["a"]);
+    });
+
+    it("keeps the results of the text and vector search when the model fails", async () => {
+      const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
+      mocks.rerank.mockRejectedValue(new Error("model missing"));
+      setDbResults([{ attachmentId: "a" }], [stored("a")]);
+      const { results } = await searchByText("checkout");
+      expect(results.map((r) => r.attachmentId)).toEqual(["a"]);
+      expect(error).toHaveBeenCalled();
+      error.mockRestore();
+    });
+
+    it("does not rerank a search by an image", async () => {
+      mocks.recognizeTexts.mockResolvedValue([
+        "checkout failed with error 500 for the payment page",
+      ]);
+      await searchByImage(Buffer.from("x"));
+      expect(mocks.rerank).not.toHaveBeenCalled();
+    });
   });
 
   it("drops an image of an issue the user cannot see", async () => {

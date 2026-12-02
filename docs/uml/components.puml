@@ -28,7 +28,7 @@ package "Forge backend (one bundle, separate functions)" as backend {
   component "Triggers\nissue events, hourly schedule" as triggers
   queue "Queues\nindex, discover, index-batch" as queues
   component "Queue consumers\n300 s each" as consumers
-  component "Local engines\nTesseract OCR +\nMiniLM-L6-v2 (ONNX)" as engines
+  component "Local engines\nTesseract OCR +\nMiniLM-L6-v2 (ONNX) +\nms-marco rerank (ONNX)" as engines
 }
 
 database "Forge SQL (TiDB)\nimage_index, image_chunk,\nindex_task" as sql

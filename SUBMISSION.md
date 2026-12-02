@@ -22,7 +22,7 @@ Everything runs on Forge (Node.js, arm64) and integrates with Jira.
 
 - **Indexing.** Jira issue events enqueue the issue. A queue consumer OCRs new PNG and JPEG attachments (Tesseract), keeps word-like tokens and error-message lines, and embeds the text and its four quarters with `all-MiniLM-L6-v2` (ONNX). The 384-dimension vectors are stored in Forge SQL (TiDB `VECTOR`) through `forge-sql-orm` and Drizzle.
 - **Similar documents.** Candidates come from `VEC_COSINE_DISTANCE` over the chunk vectors of other issues. They are then re-scored by word overlap, crop containment, shared word pairs and shared error tokens, which gives a verdict: same, similar or different.
-- **Search.** SQL `LIKE` and vector results are fused with Reciprocal Rank Fusion. An uploaded scan or screenshot is OCR'd and matched exactly like an indexed one.
+- **Search.** SQL `LIKE` and vector results are fused with Reciprocal Rank Fusion, and a cross-encoder (`ms-marco-MiniLM-L6-v2`, ONNX) then reads the query with the text of every candidate and drops what is found only by meaning and does not fit (a contract no longer shows up for a question about a hosting invoice). An uploaded scan or screenshot is OCR'd and matched exactly like an indexed one.
 - **UI.** Custom UI with React 19 and Atlassian Design System components.
 
 ## Challenges we ran into
@@ -82,7 +82,7 @@ Similar Issue Finder is built entirely on **Atlassian Forge** and integrates dee
 - Creates issue links (`Relates`) through the Jira REST API, scope `write:jira-work`.
 - Reacts to Jira issue events to keep the index of documents and screenshots current.
 
-**Open-source components used inside Forge:** `forge-sql-orm` and Drizzle ORM (database access and migrations), Tesseract.js (OCR), transformers.js and ONNX Runtime with `all-MiniLM-L6-v2` (embeddings).
+**Open-source components used inside Forge:** `forge-sql-orm` and Drizzle ORM (database access and migrations), Tesseract.js (OCR), transformers.js and ONNX Runtime with `all-MiniLM-L6-v2` (embeddings) and `ms-marco-MiniLM-L6-v2` (rerank).
 
 **Not used:** Forge LLMs and Teamwork Graph. Rovo is only the chat front end and the MCP bridge: it brings the question, and the search (OCR index, vectors, permissions) runs in the app. All AI processing is local to the Forge runtime.
 

@@ -7,6 +7,8 @@ import path from "node:path";
 export interface Ai {
   recognizeTexts(images: Buffer[]): Promise<string[]>;
   getVector(text: string): Promise<number[]>;
+  /** Cross-encoder relevance of every text to the query (logit, in the order of `texts`). */
+  rerank(query: string, texts: string[]): Promise<number[]>;
 }
 
 let aiInitPromise: Promise<Ai> | null = null;

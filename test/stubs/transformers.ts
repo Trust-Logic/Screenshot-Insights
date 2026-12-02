@@ -15,3 +15,22 @@ export const pipeline = async (
 ): Promise<Extractor> => {
   throw new Error("Replaced by vi.mock in the tests");
 };
+
+type Inputs = Record<string, unknown>;
+
+export const AutoTokenizer = {
+  from_pretrained: async (
+    _name: string,
+  ): Promise<(text: string | string[], options?: Record<string, unknown>) => Promise<Inputs>> => {
+    throw new Error("Replaced by vi.mock in the tests");
+  },
+};
+
+export const AutoModelForSequenceClassification = {
+  from_pretrained: async (
+    _name: string,
+    _options?: Record<string, unknown>,
+  ): Promise<(inputs: Inputs) => Promise<{ logits: { data: ArrayLike<number> } }>> => {
+    throw new Error("Replaced by vi.mock in the tests");
+  },
+};

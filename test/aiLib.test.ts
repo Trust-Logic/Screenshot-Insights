@@ -4,12 +4,21 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({
   env: {} as Record<string, unknown>,
   pipeline: vi.fn(),
+  tokenizerLoad: vi.fn(),
+  tokenizer: vi.fn(),
+  modelLoad: vi.fn(),
+  model: vi.fn(),
   extractor: vi.fn(),
   createWorker: vi.fn(),
   recognize: vi.fn(),
   terminate: vi.fn(),
 }));
-vi.mock("@huggingface/transformers", () => ({ env: mocks.env, pipeline: mocks.pipeline }));
+vi.mock("@huggingface/transformers", () => ({
+  env: mocks.env,
+  pipeline: mocks.pipeline,
+  AutoTokenizer: { from_pretrained: mocks.tokenizerLoad },
+  AutoModelForSequenceClassification: { from_pretrained: mocks.modelLoad },
+}));
 vi.mock("tesseract.js", () => ({ createWorker: mocks.createWorker }));
 
 import { initAI } from "../ai-lib/src/index";
@@ -20,6 +29,18 @@ beforeEach(() => {
   for (const key of Object.keys(mocks.env)) delete mocks.env[key];
   mocks.extractor.mockReset().mockResolvedValue({ data: new Float32Array([0.5, 0.25]) });
   mocks.pipeline.mockReset().mockResolvedValue(mocks.extractor);
+  // the cross-encoder: the "logit" of a text is its length, so the scores show which text is which
+  mocks.tokenizer
+    .mockReset()
+    .mockImplementation(async (queries: string[], o: { text_pair: string[] }) => ({
+      queries,
+      texts: o.text_pair,
+    }));
+  mocks.tokenizerLoad.mockReset().mockResolvedValue(mocks.tokenizer);
+  mocks.model.mockReset().mockImplementation(async (inputs: { texts: string[] }) => ({
+    logits: { data: Float32Array.from(inputs.texts.map((t) => t.length)) },
+  }));
+  mocks.modelLoad.mockReset().mockResolvedValue(mocks.model);
   mocks.recognize.mockReset().mockImplementation(async (image: Buffer) => ({
     data: { text: `text of ${image.toString()}` },
   }));
@@ -61,6 +82,57 @@ describe("initAI", () => {
         pooling: "mean",
         normalize: true,
       });
+    });
+  });
+
+  describe("rerank", () => {
+    it("does not load the cross-encoder until it is asked to", async () => {
+      await initAI(BASE);
+      expect(mocks.tokenizerLoad).not.toHaveBeenCalled();
+      expect(mocks.modelLoad).not.toHaveBeenCalled();
+    });
+
+    it("loads the quantised local cross-encoder on the CPU, once", async () => {
+      const ai = await initAI(BASE);
+      await ai.rerank("q", ["a"]);
+      await ai.rerank("q", ["b"]);
+      expect(mocks.tokenizerLoad).toHaveBeenCalledTimes(1);
+      expect(mocks.tokenizerLoad).toHaveBeenCalledWith("ms-marco-MiniLM-L6-v2");
+      expect(mocks.modelLoad).toHaveBeenCalledTimes(1);
+      expect(mocks.modelLoad).toHaveBeenCalledWith("ms-marco-MiniLM-L6-v2", {
+        device: "cpu",
+        dtype: "q8",
+      });
+    });
+
+    it("scores each text against the query, in the order of the texts", async () => {
+      const ai = await initAI(BASE);
+      expect(await ai.rerank("question", ["aaa", "b", "cc"])).toEqual([3, 1, 2]);
+      expect(mocks.tokenizer).toHaveBeenCalledWith(["question", "question", "question"], {
+        text_pair: ["aaa", "b", "cc"],
+        padding: true,
+        truncation: true,
+      });
+    });
+
+    it("works in batches of eight and keeps the order across them", async () => {
+      const ai = await initAI(BASE);
+      const texts = Array.from({ length: 19 }, (_, i) => "x".repeat(i + 1));
+      expect(await ai.rerank("q", texts)).toEqual(texts.map((t) => t.length));
+      expect(mocks.model).toHaveBeenCalledTimes(3);
+    });
+
+    it("answers an empty list without loading the model", async () => {
+      const ai = await initAI(BASE);
+      expect(await ai.rerank("q", [])).toEqual([]);
+      expect(mocks.modelLoad).not.toHaveBeenCalled();
+    });
+
+    it("tries to load the model again after a failure", async () => {
+      mocks.modelLoad.mockRejectedValueOnce(new Error("no model file"));
+      const ai = await initAI(BASE);
+      await expect(ai.rerank("q", ["a"])).rejects.toThrow("no model file");
+      expect(await ai.rerank("q", ["a"])).toEqual([1]);
     });
   });
 

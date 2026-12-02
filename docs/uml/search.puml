@@ -36,6 +36,7 @@ backend -> sql : LIKE on the OCR text (created_at first)
 backend -> backend : embed the query (MiniLM)
 backend -> sql : nearest vectors (whole + chunks)
 backend -> backend : Reciprocal Rank Fusion
+backend -> backend : rerank: cross-encoder (ms-marco-MiniLM) reads the query\nwith the OCR text of each candidate; drops images found only by\nmeaning with a logit < -8; the rerank rank joins the fusion
 par at the same time
   backend -> jira : JQL (as the user): summary ~ words OR description ~ words
 else

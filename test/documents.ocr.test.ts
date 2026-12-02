@@ -38,14 +38,18 @@ const queryVectors = new Map<string, number[]>();
 const doc = (name: string): Doc => docs.get(name)!;
 
 /** The real sidecar runs in its own Node process (see test/helpers/sidecar.mjs). */
-function sidecar(request: { ocr?: string[]; embed?: string[] }) {
+function sidecar(request: {
+  ocr?: string[];
+  embed?: string[];
+  rerank?: { query: string; texts: string[] }[];
+}) {
   const out = execFileSync("node", [resolve(import.meta.dirname, "helpers/sidecar.mjs")], {
     input: JSON.stringify(request),
     encoding: "utf8",
     maxBuffer: 256 * 1024 * 1024,
   });
   const json = out.slice(out.lastIndexOf("@@RESULT@@") + "@@RESULT@@".length);
-  return JSON.parse(json) as { ocr: string[]; embed: number[][] };
+  return JSON.parse(json) as { ocr: string[]; embed: number[][]; rerank: number[][] };
 }
 
 /** The same steps as indexing: OCR, cleaned tokens, and the whole text plus its quarters embedded. */
@@ -152,6 +156,50 @@ describe("documents through the real OCR and embeddings", () => {
       for (const name of ["invoice.png", "invoice-scan.jpg", "contract.jpg"]) {
         expect(semantic(name, "pizza recipe"), name).toBeLessThan(0.3);
       }
+    });
+  });
+
+  describe("rerank (cross-encoder)", () => {
+    // the same floor as MIN_RERANK in src/search.ts
+    const FLOOR = -8;
+    const asked = [
+      "cloud hosting payment",
+      "Have we already paid for cloud hosting?",
+      "total amount due",
+      "software maintenance services",
+      "contract terms",
+      "502 Bad Gateway",
+    ];
+    const scores = new Map<string, { invoice: number; contract: number }>();
+    beforeAll(() => {
+      const texts = [doc("invoice.jpg").raw, doc("contract.jpg").raw];
+      const { rerank } = sidecar({ rerank: asked.map((query) => ({ query, texts })) });
+      asked.forEach((q, i) => scores.set(q, { invoice: rerank[i][0], contract: rerank[i][1] }));
+    }, 180_000);
+    const of = (q: string) => scores.get(q)!;
+
+    it("reads the invoice as a fit and the contract as noise for the words of the invoice", () => {
+      expect(of("cloud hosting payment").invoice).toBeGreaterThan(FLOOR);
+      expect(of("cloud hosting payment").contract).toBeLessThan(FLOOR);
+      expect(of("total amount due").invoice).toBeGreaterThan(FLOOR);
+      expect(of("total amount due").contract).toBeLessThan(FLOOR);
+    });
+
+    it("keeps the invoice for a question put as a sentence, above the floor", () => {
+      expect(of("Have we already paid for cloud hosting?").invoice).toBeGreaterThan(FLOOR);
+      expect(of("Have we already paid for cloud hosting?").contract).toBeLessThan(FLOOR);
+    });
+
+    it("reads the contract as a fit and the invoice as noise for the words of the contract", () => {
+      expect(of("software maintenance services").contract).toBeGreaterThan(FLOOR);
+      expect(of("software maintenance services").invoice).toBeLessThan(FLOOR);
+      expect(of("contract terms").contract).toBeGreaterThan(FLOOR);
+      expect(of("contract terms").invoice).toBeLessThan(FLOOR);
+    });
+
+    it("finds nothing for words that are on neither page", () => {
+      expect(of("502 Bad Gateway").invoice).toBeLessThan(FLOOR);
+      expect(of("502 Bad Gateway").contract).toBeLessThan(FLOOR);
     });
   });
 

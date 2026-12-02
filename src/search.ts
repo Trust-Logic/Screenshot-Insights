@@ -3,7 +3,7 @@
 
 import { and, gte, inArray, sql } from "drizzle-orm";
 import { formatLimitOffset } from "forge-sql-orm";
-import { getAi } from "./ai";
+import { Ai, getAi } from "./ai";
 import { findCandidates } from "./candidates";
 import { forgeSQL } from "./db";
 import { imageIndex } from "./entities";
@@ -27,6 +27,14 @@ const MAX_RESULTS = 20;
 const MIN_SEMANTIC = 0.3;
 const MIN_IMAGE_SIMILARITY = 0.5;
 const MIN_QUERY_WORDS_FOR_IMAGE = 3;
+/**
+ * Cross-encoder logit under which a text found only by meaning is dropped. Unrelated texts score
+ * about -10 to -11.5, even a question put as a sentence scores above -6, so -8 is in the gap.
+ */
+const MIN_RERANK = -8;
+/** The cross-encoder reads about 500 tokens: a longer text is read in windows of this size. */
+const RERANK_WINDOW_CHARS = 1800;
+const RERANK_MAX_WINDOWS = 4;
 const RRF_K = 60;
 const SNIPPET_CHARS = 180;
 
@@ -104,6 +112,29 @@ interface Scored {
   verdict?: Verdict;
 }
 
+/** Scores texts for the query, as the cross-encoder does; a long text scores as its best window. */
+type Rerank = (texts: string[]) => Promise<number[]>;
+
+function rerankerOf(ai: Ai, query: string): Rerank {
+  return async (texts) => {
+    const windows = texts.map((text) => {
+      const clean = text.replace(/\s+/g, " ").trim();
+      const parts: string[] = [];
+      for (
+        let i = 0;
+        i < clean.length && parts.length < RERANK_MAX_WINDOWS;
+        i += RERANK_WINDOW_CHARS
+      ) {
+        parts.push(clean.slice(i, i + RERANK_WINDOW_CHARS));
+      }
+      return parts.length > 0 ? parts : [""];
+    });
+    const scores = await ai.rerank(query, windows.flat());
+    let at = 0;
+    return windows.map((parts) => Math.max(...scores.slice(at, (at += parts.length))));
+  };
+}
+
 /** Gives the data of the issues in one request (before the per-issue requests are tried). */
 type Prefetch = (keys: string[]) => Promise<IssueHit[]>;
 
@@ -115,8 +146,9 @@ async function finish(
   scored: Scored[],
   words: string[],
   prefetch?: Prefetch,
+  rerank?: Rerank,
 ): Promise<SearchResult[]> {
-  const ranked = scored.sort((a, b) => b.score - a.score).slice(0, MAX_RESULTS * 2);
+  let ranked = scored.sort((a, b) => b.score - a.score).slice(0, MAX_RESULTS * 2);
   if (ranked.length === 0) {
     await prefetch?.([]);
     return [];
@@ -136,6 +168,7 @@ async function finish(
       ),
     );
   const byId = new Map(rows.map((r) => [r.attachmentId, r]));
+  if (rerank) ranked = await rerankRanked(ranked, byId, rerank);
   const known = new Map(
     ((await prefetch?.([...new Set(rows.map((r) => r.issueKey))])) ?? []).map((h) => [h.key, h]),
   );
@@ -167,6 +200,36 @@ async function finish(
     if (results.length >= MAX_RESULTS) break;
   }
   return results;
+}
+
+/**
+ * The cross-encoder reads the query with the text of every image. An image found only by meaning
+ * and scoring under MIN_RERANK is dropped (an image whose text contains the words is kept), and
+ * the order of the rest also takes the rerank rank into account. If the model fails, the order from
+ * the text and vector search stays: the rerank only refines it.
+ */
+async function rerankRanked(
+  ranked: Scored[],
+  byId: Map<string, { text: string }>,
+  rerank: Rerank,
+): Promise<Scored[]> {
+  const items = ranked.filter((r) => byId.has(r.attachmentId));
+  let logits: number[];
+  try {
+    logits = await rerank(items.map((r) => byId.get(r.attachmentId)!.text));
+  } catch (err) {
+    console.error("Rerank failed, keeping the order of the text and vector search:", err);
+    return ranked;
+  }
+  const kept = items
+    .map((item, i) => ({ item, logit: logits[i] }))
+    .filter(({ item, logit }) => item.textMatch || logit >= MIN_RERANK);
+  [...kept]
+    .sort((a, b) => b.logit - a.logit)
+    .forEach(({ item }, rank) => {
+      item.score += 1 / (RRF_K + rank);
+    });
+  return kept.map(({ item }) => item).sort((a, b) => b.score - a.score);
 }
 
 /** A failed Jira request must never break the screenshot search: it means "no hits". */
@@ -219,7 +282,7 @@ export async function searchByText(query: string): Promise<SearchResponse> {
     byText = text;
     return [...data, ...text];
   };
-  const screenshots = await finish([...scored.values()], words, prefetch);
+  const screenshots = await finish([...scored.values()], words, prefetch, rerankerOf(ai, query));
 
   const inJira = new Set(byText.map((h) => h.key));
   const shown = new Set(screenshots.map((r) => r.issueKey));

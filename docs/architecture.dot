@@ -57,6 +57,7 @@ digraph Architecture {
 
       ocr    [label=<<B>Tesseract OCR</B><BR/><FONT POINT-SIZE="10" COLOR="#6B778C">eng.traineddata</FONT>>, fillcolor="#FFF0B3", color="#FF991F"];
       llm    [label=<<B>MiniLM-L6-v2</B> <FONT POINT-SIZE="10">(ONNX, local)</FONT><BR/><FONT POINT-SIZE="10" COLOR="#6B778C">384-dim embeddings</FONT>>, fillcolor="#E6FCFF", color="#00B8D9"];
+      rerank [label=<<B>ms-marco-MiniLM</B> <FONT POINT-SIZE="10">(ONNX, local)</FONT><BR/><FONT POINT-SIZE="10" COLOR="#6B778C">cross-encoder rerank of text search</FONT>>, fillcolor="#E6FCFF", color="#00B8D9"];
     }
   }
 
@@ -91,6 +92,7 @@ digraph Architecture {
 
   search -> ocr   [label=" image\nquery", color="#00B8D9", fontcolor="#008DA6", penwidth=2, constraint=false];
   search -> llm   [label=" text query", color="#00B8D9", fontcolor="#008DA6", penwidth=2, constraint=false];
+  search -> rerank [label=" rerank\ncandidates", color="#00B8D9", fontcolor="#008DA6", penwidth=2, constraint=false];
   search -> idx   [label=" LIKE + vectors\n(RRF)", color="#0052CC", fontcolor="#0052CC", penwidth=2];
   search -> chunk [color="#0052CC", penwidth=2];
 
