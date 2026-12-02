@@ -1,0 +1,45 @@
+@startuml data-model
+title Forge SQL data model
+skinparam shadowing false
+skinparam defaultFontName Helvetica
+hide circle
+skinparam linetype ortho
+
+entity "image_index" as image_index {
+  * id : VARBINARY(16) <<random UUID, PK>>
+  --
+  * attachment_id : VARCHAR(64) <<unique>>
+  * issue_key : VARCHAR(64) <<index>>
+  * filename : VARCHAR(255)
+  * tokens : TEXT
+  * error_tokens : TEXT
+  full_text : LONGTEXT
+  * embedding : VECTOR(384)
+  * created_at : DATETIME <<index, date of the attachment>>
+}
+
+entity "image_chunk" as image_chunk {
+  * id : VARBINARY(16) <<random UUID, PK>>
+  --
+  * attachment_id : VARCHAR(64)
+  * issue_key : VARCHAR(64) <<index>>
+  * part : INT <<0 = whole text, 1-4 = quarters>>
+  * embedding : VECTOR(384)
+  * created_at : DATETIME <<index>>
+  --
+  unique (attachment_id, part)
+}
+
+entity "index_task" as index_task {
+  * id : VARBINARY(16) <<random UUID, PK>>
+  --
+  * attachment_id : VARCHAR(64) <<unique>>
+  * issue_key : VARCHAR(64)
+  * filename : VARCHAR(255)
+  * attempts : INT <<given up at 3>>
+  * created_at : DATETIME <<index>>
+}
+
+image_index ||..o{ image_chunk : "attachment_id"
+index_task ..> image_index : "removed once\nthe image is indexed"
+@enduml

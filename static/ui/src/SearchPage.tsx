@@ -196,7 +196,7 @@ export const SearchPage = () => {
             <Box style={{ flexGrow: 1 }}>
               <Textfield
                 value={query}
-                placeholder="e.g. failed to load dashboard, invalid JQL, Power BI"
+                placeholder="e.g. failed to load dashboard, invalid JQL, 502 Bad Gateway"
                 onChange={(e) => setQuery((e.target as HTMLInputElement).value)}
               />
             </Box>

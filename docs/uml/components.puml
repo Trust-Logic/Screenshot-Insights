@@ -1,0 +1,68 @@
+@startuml components
+title Screenshot Insights: components
+left to right direction
+skinparam componentStyle rectangle
+skinparam shadowing false
+skinparam defaultFontName Helvetica
+skinparam packageStyle rectangle
+
+actor "User" as user
+actor "Jira administrator" as admin
+actor "MCP client\n(Claude, Cursor)" as mcpclient
+
+package "Jira Cloud" as jira {
+  component "Issues, PNG attachments,\nissue events" as issues
+  component "Jira REST API" as rest
+  component "Rovo chat /\nRovo Studio" as rovo
+}
+
+package "Forge Custom UI" as ui {
+  component "Issue panel" as panel
+  component "Search page" as page
+  component "Admin page" as adminpage
+}
+
+package "Forge backend (one bundle, separate functions)" as backend {
+  component "Resolvers\npanel, search, admin" as resolvers
+  component "Rovo actions\nfind-similar-issues,\nsearch-issues-by-text" as actions
+  component "Triggers\nissue events, hourly schedule" as triggers
+  queue "Queues\nindex, discover, index-batch" as queues
+  component "Queue consumers\n300 s each" as consumers
+  component "Local engines\nTesseract OCR +\nMiniLM-L6-v2 (ONNX)" as engines
+}
+
+database "Forge SQL (TiDB)\nimage_index, image_chunk,\nindex_task" as sql
+database "KVS\nsettings, errors,\nheartbeats" as kvs
+cloud "Forge Realtime\nsigned channels" as realtime
+
+user --> panel
+user --> page
+user --> rovo
+admin --> adminpage
+mcpclient --> rovo : MCP
+
+panel --> resolvers
+page --> resolvers
+adminpage --> resolvers
+rovo --> actions : rovo:agent\nrovo:mcp
+
+issues --> triggers : events
+triggers --> queues
+queues --> consumers
+consumers --> engines : OCR, embeddings
+consumers --> rest : download PNG (as app),\nJQL search
+consumers --> sql : write the index
+consumers --> kvs
+
+resolvers --> sql : filter by date,\nthen vector search
+actions --> sql
+resolvers --> engines : embed the query
+actions --> engines
+resolvers --> rest : visibility, links\n(as the user)
+actions --> rest
+resolvers --> kvs
+
+consumers ..> realtime : event: refresh
+realtime ..> panel
+realtime ..> adminpage
+@enduml

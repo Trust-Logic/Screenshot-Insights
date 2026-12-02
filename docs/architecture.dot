@@ -26,6 +26,18 @@ digraph Architecture {
     page  [label=<<B>Global Page</B><BR/><FONT POINT-SIZE="10">jira:globalPage</FONT><BR/><FONT POINT-SIZE="10" COLOR="#6B778C">search by words or by screenshot</FONT>>, fillcolor="#FFFFFF", color="#6554C0"];
   }
 
+  // ───────────── Rovo / MCP ─────────────
+  subgraph cluster_rovo {
+    label=<<B>Rovo and MCP</B> <FONT POINT-SIZE="11">(reach the same actions)</FONT>>; labeljust=l; fontsize=15; fontcolor="#974F0C";
+    style="rounded,filled"; color="#FFAB00"; fillcolor="#FFFAE6"; penwidth=1.6;
+
+    chat   [label=<<B>Rovo chat</B> / <B>Rovo Studio</B><BR/><FONT POINT-SIZE="10" COLOR="#6B778C">the model: understands the question,<BR/>picks the action, words the reply</FONT>>, fillcolor="#FFFFFF", color="#FF991F"];
+    mcpc   [label=<<B>MCP client</B><BR/><FONT POINT-SIZE="10" COLOR="#6B778C">Claude, Cursor · OAuth, as the user<BR/>mcp.atlassian.com/forge/&lt;app id&gt;</FONT>>, shape=box, style="rounded,dashed,filled", fillcolor="#FFFFFF", color="#FF991F"];
+    agent  [label=<<B>Agent</B> <FONT POINT-SIZE="10">rovo:agent</FONT><BR/><FONT POINT-SIZE="10" COLOR="#6B778C">role · conversation starters</FONT>>, fillcolor="#FFFFFF", color="#FF991F"];
+    skills [label=<<B>Skills</B> <FONT POINT-SIZE="10">rovo:skill (SKILL.md)</FONT><BR/><FONT POINT-SIZE="10" COLOR="#6B778C">find-duplicate-screenshots · screenshot-insights-help</FONT>>, shape=note, fillcolor="#FFFFFF", color="#FF991F"];
+    mcp    [label=<<B>MCP server</B> <FONT POINT-SIZE="10">rovo:mcp</FONT><BR/><FONT POINT-SIZE="10" COLOR="#6B778C">the two actions as tools</FONT>>, fillcolor="#FFFFFF", color="#FF991F"];
+  }
+
   // ───────────── Backend ─────────────
   subgraph cluster_backend {
     label=<<B>Forge Backend</B> <FONT POINT-SIZE="11">(Node.js 24 · arm64 · one bundle, separate functions)</FONT>>; labeljust=l; fontsize=15; fontcolor="#006644";
@@ -33,6 +45,7 @@ digraph Architecture {
 
     resolver [label=<<B>resolver</B><BR/><FONT POINT-SIZE="10">findSimilar · scanIssue · linkIssue</FONT>>, fillcolor="#FFFFFF", color="#00875A"];
     search   [label=<<B>searchResolver</B><BR/><FONT POINT-SIZE="10">searchText · searchImage</FONT>>, fillcolor="#FFFFFF", color="#00875A"];
+    actions  [label=<<B>Rovo actions</B><BR/><FONT POINT-SIZE="10">find-similar-issues · search-issues-by-text</FONT><BR/><FONT POINT-SIZE="10" COLOR="#6B778C">final ranked list, as the asking user</FONT>>, fillcolor="#FFFFFF", color="#00875A"];
     trigger  [label=<<B>onIssueEvent</B><BR/><FONT POINT-SIZE="10">light trigger</FONT>>, fillcolor="#FFFFFF", color="#00875A"];
     queue    [label=<<B>index-queue</B><BR/><FONT POINT-SIZE="10">async events</FONT>>, shape=cylinder, fillcolor="#FFFAE6", color="#FF991F"];
     consumer [label=<<B>indexConsumer</B><BR/><FONT POINT-SIZE="10">300 s · OCR + embeddings</FONT>>, fillcolor="#FFFFFF", color="#00875A", penwidth=2];
@@ -80,6 +93,21 @@ digraph Architecture {
   search -> llm   [label=" text query", color="#00B8D9", fontcolor="#008DA6", penwidth=2, constraint=false];
   search -> idx   [label=" LIKE + vectors\n(RRF)", color="#0052CC", fontcolor="#0052CC", penwidth=2];
   search -> chunk [color="#0052CC", penwidth=2];
+
+  // ───────────── Rovo / MCP flow (amber) ─────────────
+  panel   -> chat    [label=" Ask Rovo\n(rovo.open)", color="#FF991F", fontcolor="#974F0C", style=dashed, penwidth=1.6];
+  page    -> chat    [color="#FF991F", style=dashed, penwidth=1.6];
+  chat    -> agent   [label=" question", color="#FF991F", fontcolor="#974F0C", penwidth=2];
+  agent   -> skills  [label=" instructions", color="#FF991F", fontcolor="#974F0C", penwidth=2];
+  skills  -> actions [label=" dependencies.tools", color="#FF991F", fontcolor="#974F0C", penwidth=2];
+  agent   -> actions [label=" actions", color="#FF991F", fontcolor="#974F0C", penwidth=2];
+  chat    -> mcp     [label=" Studio agents", color="#FF991F", fontcolor="#974F0C", style=dashed, penwidth=1.6];
+  mcpc    -> mcp     [label=" MCP", color="#FF991F", fontcolor="#974F0C", penwidth=2];
+  mcp     -> actions [label=" tools", color="#FF991F", fontcolor="#974F0C", penwidth=2];
+  actions -> idx     [label=" same search\nand rules as\nthe panel", color="#0052CC", fontcolor="#0052CC", penwidth=2];
+  actions -> chunk   [color="#0052CC", penwidth=2];
+  actions -> llm     [label=" text query", color="#00B8D9", fontcolor="#008DA6", penwidth=2, constraint=false];
+  actions -> api     [label=" visibility check\n(as user)", color="#0052CC", fontcolor="#0052CC", style=dashed, constraint=false];
 
   // ───────────── Legend ─────────────
 }

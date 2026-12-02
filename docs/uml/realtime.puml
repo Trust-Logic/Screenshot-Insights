@@ -1,0 +1,41 @@
+@startuml realtime
+title Realtime: events without data on signed channels
+skinparam shadowing false
+skinparam defaultFontName Helvetica
+skinparam sequenceMessageAlign center
+
+participant "Page (admin or issue panel)" as ui
+participant "Resolver" as resolver
+participant "Forge Realtime" as rt
+participant "Background job" as job
+
+== subscribing ==
+ui -> resolver : getRealtimeToken
+alt admin page
+  resolver -> resolver : ADMINISTER permission?
+  resolver -> rt : signRealtimeToken("index-progress", { scope: "admin" }, subscribe)
+else issue panel
+  resolver -> resolver : the user can load this issue?
+  resolver -> rt : signRealtimeToken("issue-index-KEY", { scope: "issue", issueKey }, subscribe)
+end
+resolver --> ui : { channel, token, expiresAt }
+ui -> rt : subscribeGlobal(channel, { token })
+rt --> ui : SUBSCRIPTION_STARTED (control message, ignored)
+note over ui
+  The token is renewed 60 s before it expires.
+  There is no polling.
+end note
+
+== publishing ==
+job -> rt : signRealtimeToken(same channel, the SAME claims, publish)
+job -> rt : publishGlobal(channel, { type: "admin" | "issue" }, { token })
+note right
+  The event holds no data. Forge delivers it only
+  to a subscription whose token has exactly the
+  same claims. "event id null" = nobody listening
+  (normal while the page is closed).
+end note
+rt --> ui : { type }
+ui -> resolver : getProgress / findSimilar
+resolver --> ui : the state, checked for this user
+@enduml
