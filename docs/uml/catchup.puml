@@ -1,0 +1,55 @@
+@startuml catchup
+title Hourly catch-up: finding and indexing missed screenshots
+skinparam shadowing false
+skinparam defaultFontName Helvetica
+skinparam sequenceMessageAlign center
+
+participant "Scheduled trigger\n(hourly) / Index now" as trigger
+queue "discover-queue" as dq
+participant "discoverConsumer" as discover
+participant "Jira" as jira
+database "Forge SQL" as sql
+database "KVS" as kvs
+queue "index-batch-queue" as bq
+participant "indexBatchConsumer" as batch
+participant "Forge Realtime" as rt
+
+trigger -> dq : start the scan
+dq -> discover
+discover -> kvs : read the look-back window (3, 6 or 9 months)
+discover -> kvs : set index_scan (heartbeat)
+loop one page of 100 issues
+  discover -> jira : JQL: updated >= window start AND attachments IS NOT EMPTY
+  discover -> sql : which PNG attachments are not in image_index?
+  discover -> sql : INSERT IGNORE index_task (marks the missing ones)
+  opt more pages
+    discover -> dq : next page token
+  end
+end
+discover -> kvs : delete index_scan
+discover -> rt : { type: "admin" }
+opt tasks are pending and no batch chain is running
+  discover -> bq : start the chain
+end
+
+== one batch (a chain, one at a time) ==
+bq -> batch
+batch -> kvs : heartbeat index_batch_chain
+batch -> sql : take the 10 newest tasks (LIMIT 10)
+batch -> sql : drop tasks of screenshots that are already indexed
+batch -> batch : OCR + embeddings of the rest
+batch -> sql : INSERT image_index + image_chunk, DELETE the finished tasks
+batch -> sql : attempts + 1 for the failed (given up after 3)
+batch -> rt : notify the related issue panels and the admin page
+alt tasks are left
+  batch -> bq : next batch after 30 s
+else no tasks left
+  batch -> kvs : delete the heartbeat (the chain ends)
+end
+note right of batch
+  On a failure the error is stored in KVS
+  (no SQL text) and shown on the admin page
+  as "Last error". "Stalled" means tasks wait
+  but no batch has reported for 10 minutes.
+end note
+@enduml

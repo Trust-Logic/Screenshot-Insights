@@ -1,0 +1,39 @@
+@startuml indexing
+title Indexing a screenshot attached to an issue
+skinparam shadowing false
+skinparam defaultFontName Helvetica
+skinparam sequenceMessageAlign center
+
+actor User
+participant "Jira" as jira
+participant "onIssueEvent" as trigger
+queue "index-queue" as queue
+participant "indexConsumer\n(OCR + embeddings)" as consumer
+database "Forge SQL" as sql
+participant "notifyIssuePanels" as notify
+participant "Forge Realtime" as rt
+participant "Issue panels\n(this and related issues)" as panels
+participant "Admin page" as admin
+
+User -> jira : attach a PNG to an issue
+jira -> trigger : avi:jira:created / updated:issue
+trigger -> queue : { issueKey }
+queue -> consumer
+consumer -> jira : list attachments (PNG, up to 8 MB)
+consumer -> sql : which attachments are already indexed?
+loop each new image
+  consumer -> jira : download the PNG (as app)
+  consumer -> consumer : OCR -> tokens, error lines, full text
+  consumer -> consumer : embeddings of the text and of its 4 quarters
+end
+consumer -> sql : INSERT IGNORE image_index + image_chunk
+consumer -> sql : DELETE index_task rows of these attachments
+consumer -> notify : ids of the indexed images
+notify -> sql : vector search: images that match
+notify -> rt : publish { type: "issue" } to the channel of\neach concerned issue (own + related, max 25)
+rt --> panels : refresh
+panels -> panels : findSimilar (as the viewing user)
+consumer -> rt : publish { type: "admin" } (if something was indexed)
+rt --> admin : refresh
+admin -> admin : getProgress (administrators only)
+@enduml

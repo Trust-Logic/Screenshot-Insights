@@ -1,0 +1,31 @@
+@startuml rovo
+title Rovo agent and MCP: who does what
+skinparam shadowing false
+skinparam defaultFontName Helvetica
+skinparam sequenceMessageAlign center
+
+actor User
+participant "Rovo chat /\nMCP client" as rovo
+participant "Skills\n(SKILL.md)" as skill
+participant "Action\n(Forge function)" as action
+database "Forge SQL index" as sql
+participant "Jira (as the user)" as jira
+
+User -> rovo : "is PROJ-1 a duplicate?" /\n"which issues show 502 Bad Gateway?"
+rovo -> skill : picks the skill by its description\n(find-duplicate-screenshots, screenshot-insights-help)
+rovo -> action : find-similar-issues { issueKey } /\nsearch-issues-by-text { query }
+note over rovo
+  Rovo brings the context: the question,
+  the input taken from it, the words of the reply.
+end note
+action -> jira : can the user see the issue?
+action -> sql : search the index (vectors + words)
+action -> action : match rules, ranking, limits (3 / 10 issues)
+action -> jira : summary, status, site URL (as the user)
+action --> rovo : the final list: key, link, status,\nsimilarity, why it matches
+note over action
+  The app decides what comes out. An issue the user
+  cannot see is dropped before Rovo sees the result.
+end note
+rovo --> User : the reply, worded from the list
+@enduml

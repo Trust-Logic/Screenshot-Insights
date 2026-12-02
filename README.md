@@ -12,7 +12,11 @@ Everything runs inside Forge: OCR (`tesseract.js`), sentence embeddings (`all-Mi
 
 ## How it works
 
+![Architecture](docs/architecture.svg)
+
 ### Indexing (background)
+
+![Indexing a screenshot](docs/uml/indexing.svg)
 
 `avi:jira:created:issue` / `avi:jira:updated:issue` → `onIssueEvent` puts the issue key on the `index-queue` → `indexConsumer` (`src/indexer.ts`):
 
@@ -24,6 +28,8 @@ Everything runs inside Forge: OCR (`tesseract.js`), sentence embeddings (`all-Mi
 
 ### Catching up (hourly)
 
+![Hourly catch-up](docs/uml/catchup.svg)
+
 Issue events can be missed (the app was installed later, a function failed), so an hourly **scheduled trigger** (`onSchedule`) makes sure every screenshot of the look-back window ends up in the index (`src/sync.ts`):
 
 1. `onSchedule` pushes a message to the `discover-queue`.
@@ -33,6 +39,8 @@ Issue events can be missed (the app was installed later, a function failed), so 
 5. A screenshot attached to a new or changed issue is indexed at once by the issue event into the same index (`image_index`), so the scan skips it. If the scan had marked it before the event came, the event deletes that task, and a batch drops a task whose screenshot is already indexed without reading it again. The issue event also sends the admin event when it indexed at least one new screenshot (not for an update without one), so the page shows it.
 
 ### Similar images (issue panel)
+
+![Similar screenshots and search](docs/uml/search.svg)
 
 `findSimilar` (`src/index.ts`, `src/candidates.ts`, `src/textDiff.ts`):
 
@@ -59,19 +67,7 @@ So an answer in the chat, in the issue panel and on the search page is the same 
 
 Who does what in one question ("is PROJ-1 a duplicate?"):
 
-```
- user ──question──▶ Rovo (the model)                      the app (Forge function, src/agent.ts)
-                    1. understands the question
-                    2. picks the skill and the action,
-                       from their descriptions
-                    3. takes the input from the text
-                       (issue key / words)     ──call──▶  4. checks that the user can see the issue
-                                                          5. searches the index (vectors + words)
-                                                          6. applies the match rules, ranks, cuts
-                                                          7. returns a short, final list
-                    8. words the reply from the list ◀──result──
- user ◀──answer──── (nothing added, nothing dropped)
-```
+![Rovo and MCP: who does what](docs/uml/rovo.svg)
 
 Mechanically this is an ordinary `action` (and `rovo:mcp` tool): there is no special Rovo feature behind it. The difference is how much the action does:
 
@@ -116,6 +112,22 @@ A skill that uses actions lists them in `dependencies.tools` and in `allowed-too
 - **Other MCP clients** (Claude, Cursor, …) are off by default. A site administrator first allows them in Atlassian Administration (Apps → Sites → the site → Connected apps). The client then connects to `https://mcp.atlassian.com/forge/<app id>`, where the id is the one in `app.id` of `manifest.yml` without `ari:cloud:ecosystem::app/`. For example: `claude mcp add --transport http screenshot-insights https://mcp.atlassian.com/forge/<app id>`.
 - The client signs in with OAuth and chooses the site; the tools run with that user's own permissions, so the visibility rule above holds. Only data of the site where the app is installed is reachable.
 
+## Diagrams
+
+The diagrams above are PlantUML (`docs/uml/*.puml`) rendered to SVG next to the sources; the architecture picture is Graphviz (`docs/architecture.dot`). After a change, render them again: `plantuml -tsvg docs/uml/*.puml` and `dot -Tsvg docs/architecture.dot -o docs/architecture.svg`.
+
+![Components](docs/uml/components.svg)
+
+| File              | Shows                                                                                          |
+| ----------------- | ---------------------------------------------------------------------------------------------- |
+| `components.puml` | Components: Jira, Custom UI, backend functions, queues, local engines, storage, realtime, Rovo |
+| `indexing.puml`   | Indexing a screenshot attached to an issue, and the events sent afterwards                     |
+| `catchup.puml`    | The hourly scan: discover, index tasks, batches with a pause, errors and the "Stalled" status  |
+| `search.puml`     | Similar screenshots in the issue panel, search by words and by screenshot                      |
+| `realtime.puml`   | Signed channels: tokens, claims, events without data                                           |
+| `rovo.puml`       | Rovo agent and MCP: what Rovo does and what the app does                                       |
+| `data-model.puml` | The three Forge SQL tables                                                                     |
+
 ## Architecture notes
 
 The memory limits of Forge functions drive the layout. One bundle, several functions (`manifest.yml`):
@@ -139,6 +151,8 @@ Other details:
 - Runtime is `nodejs24.x` on `arm64`.
 
 ## Data model
+
+![Data model](docs/uml/data-model.svg)
 
 Defined with Drizzle in `src/entities/schema.ts`, migrations in `src/migration/`.
 
@@ -191,6 +205,7 @@ ai-lib/                 sidecar bundle: transformers.js (ONNX) + tesseract.js
 models/                 all-MiniLM-L6-v2 (local, no network access at runtime)
 ocr-data/               eng.traineddata
 skills/                 Rovo skills (SKILL.md): how to use the actions, the app help
+docs/uml/               PlantUML diagrams (see Diagrams)
 static/ui/               Custom UI (React + Atlaskit + Vite); public/ holds the app icon
 ```
 
@@ -250,6 +265,8 @@ The similarity logic is heuristic, not a calibrated classifier. Thresholds live 
 **Jira settings → Apps → Screenshot Insights** (`jira:adminPage`, also the app's _Configure_ page) sets how far back screenshots are looked at: **3 months (default)**, 6 or 9 months. Only attachments created within that period are indexed, and every search (similar screenshots, text and image search) looks only at rows whose `created_at` is inside it: the rows are filtered first (a CTE over `created_at`, which is indexed), and only then ranked with `VEC_COSINE_DISTANCE`. The text `LIKE` search uses the same filter. The setting is stored in Forge KVS (`@forge/kvs`, scope `storage:app`) and only Jira administrators can save it. Rows that fall out of the window are not deleted yet (a cleanup of older rows is planned), they are only ignored.
 
 ### Indexing progress (admin page)
+
+![Realtime events](docs/uml/realtime.svg)
 
 **Errors are shown, not only logged.** The scan and the batches run in the background, so a failure used to be visible only in `forge logs`. Now `discover` and `indexBatch` catch an exception, store it in KVS (`index_last_error_scan` / `index_last_error_batch`: job, time, message), notify the admin page and rethrow it, so Forge still marks the run as failed. The page shows it in red as **Last error** until a later run of the same job succeeds. A failed batch also ends the chain's heartbeat, so the status turns to **Stalled** at once.
 
