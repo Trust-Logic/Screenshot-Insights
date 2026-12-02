@@ -25,7 +25,6 @@ interface SimilarMatch {
   sameError: boolean;
   removed: string[];
   added: string[];
-  alreadyLinked: boolean;
 }
 
 interface SimilarResult {
@@ -37,23 +36,7 @@ interface SimilarResult {
 const percent = (v: number) => `${Math.round(v * 100)}%`;
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
-const MatchCard = ({ match, onLinked }: { match: SimilarMatch; onLinked: () => void }) => {
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string>();
-
-  const link = async () => {
-    setBusy(true);
-    setError(undefined);
-    try {
-      await call("linkIssue", { issueKey: match.issueKey });
-      onLinked();
-    } catch (e) {
-      setError(message(e));
-    } finally {
-      setBusy(false);
-    }
-  };
-
+const MatchCard = ({ match }: { match: SimilarMatch }) => {
   const changed = [...match.removed.map((w) => `−${w}`), ...match.added.map((w) => `+${w}`)];
   return (
     <ResultBox
@@ -68,20 +51,8 @@ const MatchCard = ({ match, onLinked }: { match: SimilarMatch; onLinked: () => v
           {match.status && <Lozenge>{match.status}</Lozenge>}
         </Inline>
         {changed.length > 0 && <Muted>Changed words: {changed.slice(0, 16).join(" ")}</Muted>}
-        {error && (
-          <Note tone="error" title="Something went wrong">
-            {error}
-          </Note>
-        )}
         <Inline space="space.100">
-          {match.alreadyLinked ? (
-            <span>Already linked to this issue</span>
-          ) : (
-            <Button appearance="primary" isDisabled={busy} onClick={link}>
-              Link as related
-            </Button>
-          )}
-          <Button appearance="subtle" onClick={() => router.navigate(`/browse/${match.issueKey}`)}>
+          <Button appearance="primary" onClick={() => router.navigate(`/browse/${match.issueKey}`)}>
             Open {match.issueKey}
           </Button>
         </Inline>
@@ -179,7 +150,7 @@ export const SimilarImages = () => {
         </Note>
       )}
       {result.matches.map((m) => (
-        <MatchCard key={m.issueKey} match={m} onLinked={load} />
+        <MatchCard key={m.issueKey} match={m} />
       ))}
       {result.pending === 0 && result.matches.length === 0 && (
         <Note title="No similar documents">

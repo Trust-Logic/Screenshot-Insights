@@ -6,7 +6,7 @@ A Jira Forge app that makes **scans of documents attached to issues** searchable
 
 1. **Similar documents** – finds images in _other_ issues that show the same page or screen, a crop of it, or the same text or error message.
 2. **Document search** – a global page that finds documents and screenshots by typed words, or by uploading a scan or a screenshot. The same words are also searched in the summary and description of issues, and a match there ranks higher.
-3. **A bridge for Rovo and MCP** – the same search is available to Rovo agents and other MCP clients as two tools, so they can work with the documents and screenshots of the customer's issues, which they cannot read themselves (see [Rovo](#rovo-agent-skills-mcp)).
+3. **An AI/OCR index for Rovo and MCP** – Rovo can open the attachment of one issue it is looking at, but it has no index of the text inside documents and scans, so it cannot search them across the issues of a site. The same search is available to Rovo agents and other MCP clients as two tools, and that adds the missing index to what Rovo can find (see [Rovo](#rovo-agent-skills-mcp)).
 
 Everything runs inside Forge: OCR (`tesseract.js`), sentence embeddings (`all-MiniLM-L6-v2` via ONNX), a cross-encoder that reranks the results of a text search (`ms-marco-MiniLM-L6-v2` via ONNX) and the storage/vector search (**Forge SQL + TiDB `VECTOR`** through `forge-sql-orm` and Drizzle).
 
@@ -55,7 +55,7 @@ Issue events can be missed (the app was installed later, a function failed), so 
 
 - Every chunk vector of the issue's images is searched with `VEC_COSINE_DISTANCE` among the chunks of **other** issues (plus a whole-text nearest-neighbour safety net).
 - Candidates are re-scored with the words: Jaccard overlap, containment of a crop in a larger text, shared word pairs, and shared error tokens → verdict `same` / `similar` / `different`.
-- The best match per issue (max 3) is shown with removed/added words. You can link the issues (`Relates`) or jump to the issue. Issues the user cannot see are dropped (the issue is loaded as the user).
+- The best match per issue (max 3) is shown with removed/added words. You can jump to the issue in one click. Issues the user cannot see are dropped (the issue is loaded as the user).
 - **No polling.** The panel asks `findSimilar` when it opens. When an image is indexed (by an issue event or by a batch of the hourly scan), `notifyIssuePanels` (`src/related.ts`) sends an event `{ type: "issue" }` (no data) to the **signed channel of each issue the new image concerns**: its own issue, and every issue that has a screenshot it matches, found with the same vector search and the same rule as the panel (`isRelevantMatch`). So a panel that showed "no similar screenshots" updates when a matching screenshot appears in another issue, and the panels of unrelated issues are not disturbed. At most 25 issues are told per indexing. The panel then asks `findSimilar` again, which loads everything as the viewing user. The channel is `issue-index-<KEY>`; the token comes from `getRealtimeToken`, which gives one only to a user who can see the issue, and Forge delivers an event only to a subscription whose token has exactly the same claims (`{ scope: "issue", issueKey }`), so a token works for its own issue only. The match is computed from the new screenshot's side, so it can differ slightly from what the other panel's own search finds; the panel always has the last word.
 
 ### Search (global page)
@@ -67,7 +67,9 @@ Issue events can be missed (the app was installed later, a function failed), so 
 
 ### Rovo (agent, skills, MCP)
 
-**The app is a bridge between Rovo / MCP and the customer's data.** Scans and screenshots are pixels: neither Rovo nor an MCP client can search them. The app reads and indexes them inside Forge, and offers the result as tools. The split of work is the point:
+**The app adds an AI/OCR index to the search of Rovo, and is a bridge between Rovo / MCP and the customer's data.** Scans and screenshots are pixels. Neither Jira search, nor Rovo search, nor the Atlassian MCP server has an OCR/AI index of the text inside images. A Rovo agent can open an attachment of one issue and read it itself, but only issue by issue: to find "1 480.00 USD" without an index it has to list the issues and open their attachments one after another (on a site with four issues, in a manual try, that took 20 steps of the agent), which grows with the number of issues and does not fit the limits of an agent on a large site.
+
+The app reads and indexes the documents inside Forge once (OCR text, vectors, a rerank when searching), so a question to Rovo or to an MCP client is one call to the index instead of a walk through the issues, and the answer is the same ranked list the search page shows. The app offers this as tools. The split of work is the point:
 
 - **Rovo or the MCP client brings the context**: what the user asks (an issue key, some words from a screen) and the conversation around it. It also words the final reply.
 - **The app decides what comes out**: which documents match (the same thresholds and rules as the panel and the search page), which issues the user may see, how many are returned and which facts go with each (link, status, similarity, why it matches). The model does not get raw data to pick from, so it cannot show a weaker match or an issue the user cannot open, and it is told to add nothing that the tools did not return.
@@ -80,13 +82,13 @@ Who does what in one question ("is PROJ-1 a duplicate?"):
 
 Mechanically this is an ordinary `action` (and `rovo:mcp` tool): there is no special Rovo feature behind it. The difference is how much the action does:
 
-|                          | A typical action                                                | This app                                                                                                    |
-| ------------------------ | --------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
-| What it is               | A thin wrapper over an API (Jira, a third party): fetch records | The search itself, over data the app builds (OCR text and vectors in Forge SQL)                             |
-| What it returns          | Raw records; the model filters, compares and ranks them         | The final ranked list; the model only words it                                                              |
-| Who decides what matches | The model, by its prompt, so it varies from run to run          | Code with fixed thresholds, covered by tests, the same as in the panel                                      |
-| Who enforces permissions | Often the prompt ("do not show private issues")                 | Code: every issue is loaded as the asking user, and one they cannot see is dropped before the model sees it |
-| Work a model cannot do   | None needed                                                     | OCR of pixels, embeddings and cosine search, which cannot be done in a prompt                               |
+|                          | A typical action                                                | This app                                                                                                            |
+| ------------------------ | --------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| What it is               | A thin wrapper over an API (Jira, a third party): fetch records | The search itself, over data the app builds (OCR text and vectors in Forge SQL)                                     |
+| What it returns          | Raw records; the model filters, compares and ranks them         | The final ranked list; the model only words it                                                                      |
+| Who decides what matches | The model, by its prompt, so it varies from run to run          | Code with fixed thresholds, covered by tests, the same as in the panel                                              |
+| Who enforces permissions | Often the prompt ("do not show private issues")                 | Code: every issue is loaded as the asking user, and one they cannot see is dropped before the model sees it         |
+| Work a model cannot do   | None needed                                                     | OCR of pixels, embeddings, cosine search and a rerank over an index of all documents, which a prompt cannot replace |
 
 Four modules of `manifest.yml` work together. The two **actions** (`action`) are the one piece of code; the agent, the skills and the MCP server are ways to reach them.
 
@@ -180,7 +182,6 @@ There is a single migration, `v1`, that creates the three tables with their inde
 | `resolver`       | `findSimilar`      | Similar images of the current issue's PNG, JPEG and PDF attachments                              |
 | `resolver`       | `getRealtimeToken` | Subscribe-only token for the channel of the current issue; only for a user who can see the issue |
 | `resolver`       | `scanIssue`        | Queue the current issue for (re)indexing                                                         |
-| `resolver`       | `linkIssue`        | Create a `Relates` link to another issue                                                         |
 | `searchResolver` | `searchText`       | `{ query }` (max 200 chars)                                                                      |
 | `searchResolver` | `searchImage`      | `{ imageBase64 }` (max 6 MB)                                                                     |
 | `adminResolver`  | `getSettings`      | `{ windowMonths, windowOptions }`                                                                |
@@ -298,14 +299,13 @@ The admin page shows the progress of the catch-up job: **indexed** (images of th
 
 ## Permissions (scopes)
 
-Declared in `manifest.yml` under `permissions.scopes`. The app asks for nothing else, and no data leaves Atlassian (no `external` egress).
+Declared in `manifest.yml` under `permissions.scopes`. The app only **reads** Jira (it has no write scope and never changes an issue, adds a link or a comment). It asks for nothing else, and no data leaves Atlassian (no `external` egress).
 
-| Scope                  | Why it is needed                                                                                                                                                                                                                                                                                                                         |
-| ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `read:jira-work`       | Reads the issue data through the Jira REST API: the list of attachments (`fields=attachment`) to index and show, the summary and status of a matched issue (loaded as the viewing user, so issues they cannot see are dropped), the existing issue links, and the `mypermissions` check that only Jira administrators can save settings. |
-| `write:jira-work`      | Creates the `Relates` issue link when the user clicks **Link as related** (`POST /rest/api/3/issueLink`). It is the only write the app does in Jira.                                                                                                                                                                                     |
-| `read:attachment:jira` | Downloads the content of image and PDF attachments (PNG, JPEG, PDF) (`/attachment/content/{id}`): as the app for background OCR indexing, and as the user for anything shown in the panel, so Jira enforces permissions.                                                                                                                 |
-| `storage:app`          | Forge key-value storage (`@forge/kvs`) for the admin setting (look-back window). The OCR text and vectors are stored in Forge SQL, which needs no scope.                                                                                                                                                                                 |
+| Scope                  | Why it is needed                                                                                                                                                                                                                                                                                              |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `read:jira-work`       | Reads the issue data through the Jira REST API: the list of attachments (`fields=attachment`) to index and show, the summary and status of a matched issue (loaded as the viewing user, so issues they cannot see are dropped) and the `mypermissions` check that only Jira administrators can save settings. |
+| `read:attachment:jira` | Downloads the content of image and PDF attachments (PNG, JPEG, PDF) (`/attachment/content/{id}`): as the app for background OCR indexing, and as the user for anything shown in the panel, so Jira enforces permissions.                                                                                      |
+| `storage:app`          | Forge key-value storage (`@forge/kvs`) for the admin setting (look-back window). The OCR text and vectors are stored in Forge SQL, which needs no scope.                                                                                                                                                      |
 
 ## Limitations
 

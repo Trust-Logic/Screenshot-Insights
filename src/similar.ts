@@ -1,7 +1,6 @@
 // SPDX-FileCopyrightText: 2026 Vasyl Zakharchenko
 // SPDX-License-Identifier: APACHE 2.0
 
-import api, { route } from "@forge/api";
 import { inArray } from "drizzle-orm";
 import { findCandidates } from "./candidates";
 import { forgeSQL } from "./db";
@@ -48,7 +47,6 @@ interface SimilarMatch {
   sameError: boolean;
   removed: string[];
   added: string[];
-  alreadyLinked: boolean;
 }
 
 export interface SimilarResult {
@@ -56,22 +54,6 @@ export interface SimilarResult {
   imageCount: number;
   pending: number;
   matches: SimilarMatch[];
-}
-
-async function fetchLinkedKeys(issueKey: string): Promise<Set<string>> {
-  const response = await api
-    .asUser()
-    .requestJira(route`/rest/api/3/issue/${issueKey}?fields=issuelinks`);
-  if (!response.ok) return new Set();
-  const body = (await response.json()) as {
-    fields?: { issuelinks?: { inwardIssue?: { key: string }; outwardIssue?: { key: string } }[] };
-  };
-  const keys = new Set<string>();
-  for (const link of body.fields?.issuelinks ?? []) {
-    if (link.inwardIssue) keys.add(link.inwardIssue.key);
-    if (link.outwardIssue) keys.add(link.outwardIssue.key);
-  }
-  return keys;
 }
 
 /** Images of other issues that look like the ones of this issue (as the current user). */
@@ -121,14 +103,12 @@ export async function findSimilarMatches(issueKey: string): Promise<SimilarResul
         removed: [],
         added: [],
         texts: { a: image, b: candidate },
-        alreadyLinked: false,
         score,
       });
     }
   }
 
   const ranked = [...best.values()].sort((a, b) => b.score - a.score);
-  const linked = ranked.length ? await fetchLinkedKeys(issueKey) : new Set<string>();
   const matches: SimilarMatch[] = [];
   for (const { score: _score, texts, ...match } of ranked) {
     if (matches.length >= MAX_MATCHES) break;
@@ -140,7 +120,6 @@ export async function findSimilarMatches(issueKey: string): Promise<SimilarResul
       ...info,
       removed: words.removed.slice(0, MAX_WORDS),
       added: words.added.slice(0, MAX_WORDS),
-      alreadyLinked: linked.has(match.issueKey),
     });
   }
   return { imageCount: images.length, pending, matches };

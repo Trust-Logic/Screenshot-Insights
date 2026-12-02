@@ -24,10 +24,8 @@ loop best match per issue (max 3)
   backend -> jira : load the issue (summary, status)
   note right: no access -> the match is dropped
 end
-backend --> panel : matches, changed words, "already linked"
-User -> panel : Link as related
-panel -> backend : linkIssue
-backend -> jira : POST /issueLink (Relates)
+backend --> panel : matches and changed words
+User -> panel : Open (goes to the other issue)
 
 == Global page: searchText ==
 User -> page : types words

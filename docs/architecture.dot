@@ -43,7 +43,7 @@ digraph Architecture {
     label=<<B>Forge Backend</B> <FONT POINT-SIZE="11">(Node.js 24 · arm64 · one bundle, separate functions)</FONT>>; labeljust=l; fontsize=15; fontcolor="#006644";
     style="rounded,filled"; color="#57D9A3"; fillcolor="#E3FCEF"; penwidth=1.6;
 
-    resolver [label=<<B>resolver</B><BR/><FONT POINT-SIZE="10">findSimilar · scanIssue · linkIssue</FONT>>, fillcolor="#FFFFFF", color="#00875A"];
+    resolver [label=<<B>resolver</B><BR/><FONT POINT-SIZE="10">findSimilar · scanIssue</FONT>>, fillcolor="#FFFFFF", color="#00875A"];
     search   [label=<<B>searchResolver</B><BR/><FONT POINT-SIZE="10">searchText · searchImage</FONT>>, fillcolor="#FFFFFF", color="#00875A"];
     actions  [label=<<B>Rovo actions</B><BR/><FONT POINT-SIZE="10">find-similar-issues · search-issues-by-text</FONT><BR/><FONT POINT-SIZE="10" COLOR="#6B778C">final ranked list, as the asking user</FONT>>, fillcolor="#FFFFFF", color="#00875A"];
     trigger  [label=<<B>onIssueEvent</B><BR/><FONT POINT-SIZE="10">light trigger</FONT>>, fillcolor="#FFFFFF", color="#00875A"];

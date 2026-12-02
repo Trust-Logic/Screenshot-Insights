@@ -57,7 +57,6 @@ export const findSimilarIssuesAction = (payload: { issueKey?: string }) =>
         sameErrorText: m.sameError,
         document: m.filename,
         similarDocument: m.matchFilename,
-        alreadyLinked: m.alreadyLinked,
       })),
     };
   });

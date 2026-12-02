@@ -20,8 +20,8 @@ no document, screenshot or text is sent to an outside service, and no external A
 
 - **Issue panel "Similar Issue Finder".** Shows documents and screenshots of other issues that look like the
   ones of this issue: the same page or screen, a crop of it, or the same text or error message. For each match it
-  shows the issue, its status, how close it is in percent and the words that differ. There are
-  two buttons: **Link as related** (adds a "Relates" link) and **Open** the issue.
+  shows the issue, its status, how close it is in percent and the words that differ. The button
+  **Open** goes to the issue.
 - **Global page "Similar Issue Finder Search".** Search by words, or by pasting or dropping
   another scan or screenshot (Ctrl+V works anywhere on the page).
 - **This agent.** Ask it for issues similar to an issue, or for issues whose documents and screenshots
@@ -50,5 +50,5 @@ no document, screenshot or text is sent to an outside service, and no external A
 ## Privacy and permissions
 
 Matches are checked as the user who looks: an issue they cannot open never appears, in the panel,
-in the search or in this chat. The app writes to Jira in one case only: the "Relates" link, and
-only when the user presses **Link as related**.
+in the search or in this chat. The app only reads Jira: it never changes an issue, adds a link or a
+comment.

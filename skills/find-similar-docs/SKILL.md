@@ -27,8 +27,7 @@ For every issue returned, give:
 1. the issue key as a link, then its summary and status;
 2. why it matches: the similarity in percent, "same error text" when `sameErrorText` is true, or
    the words found on the document or screenshot (`textOnDocument`), or "in the summary or description"
-   when `foundInIssueText` is true (an issue found only that way has no `document`);
-3. whether it is already linked to the issue (`alreadyLinked`), when that is known.
+   when `foundInIssueText` is true (an issue found only that way has no `document`).
 
 Put the strongest match first. Do not list more issues than were returned.
 
