@@ -154,7 +154,7 @@ describe("IndexProgress: errors and a stalled job", () => {
     expect(await screen.findByText("Stalled")).toBeInTheDocument();
     expect(screen.getByText("Indexing has stopped")).toBeInTheDocument();
     expect(
-      screen.getByText(/5 screenshot\(s\) are waiting, but no indexing batch is running/),
+      screen.getByText(/5 image\(s\) are waiting, but no indexing batch is running/),
     ).toBeInTheDocument();
     expect(screen.getByText(/Press Index now to continue/)).toBeInTheDocument();
     expect(screen.queryByText("Indexing")).not.toBeInTheDocument();

@@ -1,0 +1,48 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="1920" height="1080" viewBox="0 0 1920 1080">
+<defs>
+<linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#F4F8FF"/><stop offset="1" stop-color="#FFFFFF"/></linearGradient>
+<marker id="ar" markerWidth="12" markerHeight="12" refX="8" refY="6" orient="auto" markerUnits="userSpaceOnUse"><path d="M0,0 L12,6 L0,12 z" fill="#DE350B"/></marker>
+<marker id="arb" markerWidth="12" markerHeight="12" refX="8" refY="6" orient="auto" markerUnits="userSpaceOnUse"><path d="M0,0 L12,6 L0,12 z" fill="#0052CC"/></marker>
+<filter id="sh" x="-10%" y="-10%" width="130%" height="140%"><feDropShadow dx="0" dy="6" stdDeviation="8" flood-color="#172B4D" flood-opacity="0.15"/></filter>
+
+</defs>
+<rect width="1920" height="1080" fill="url(#bg)"/>
+<text x="960" y="105" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="64" font-weight="800" fill="#172B4D" text-anchor="middle">The ticket is saved. The document is just a picture.</text>
+<text x="960" y="165" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="32" font-weight="400" fill="#42526E" text-anchor="middle">Jira keeps the title, the description and the file. The words on the page are not stored as text.</text>
+<g filter="url(#sh)"><rect x="90" y="230" width="830" height="520" rx="18" fill="#fff" stroke="#C1C7D0" stroke-width="2"/></g>
+<text x="130" y="285" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="26" font-weight="800" fill="#0747A6" text-anchor="start">KEY-388</text>
+<rect x="730" y="253" width="160" height="42" rx="21" fill="#E3FCEF"/><text x="810" y="282" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="24" font-weight="800" fill="#006644" text-anchor="middle">✓ Saved</text>
+<rect x="130" y="315" width="750" height="2" fill="#EBECF0"/>
+<text x="130" y="372" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="22" font-weight="700" fill="#6B778C" text-anchor="start">Summary</text>
+<text x="300" y="372" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="32" font-weight="700" fill="#172B4D" text-anchor="start">See attached</text>
+<text x="130" y="442" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="22" font-weight="700" fill="#6B778C" text-anchor="start">Description</text>
+<text x="300" y="442" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="28" font-weight="400" fill="#42526E" text-anchor="start">Please process.</text>
+<text x="130" y="512" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="22" font-weight="700" fill="#6B778C" text-anchor="start">Attachment</text>
+<rect x="300" y="478" width="320" height="52" rx="10" fill="#F4F5F7" stroke="#C1C7D0" stroke-width="2"/><g transform="translate(312,486)"><rect width="30" height="36" rx="4" fill="#FAFAF2" stroke="#97A0AF" stroke-width="2"/><rect x="10" y="8" width="7" height="4" rx="2" fill="#C1C7D0"/><rect x="10" y="17" width="6" height="4" rx="2" fill="#C1C7D0"/><rect x="8" y="23" width="14" height="10" rx="2" fill="#FFEBE6"/><rect x="10" y="26" width="8" height="4" rx="2" fill="#DE350B"/><rect x="10" y="35" width="5" height="4" rx="2" fill="#C1C7D0"/><rect x="10" y="44" width="6" height="4" rx="2" fill="#C1C7D0"/></g><text x="356" y="513" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="24" font-weight="600" fill="#172B4D" text-anchor="start">invoice-scan.jpg</text>
+<rect x="130" y="572" width="750" height="2" fill="#EBECF0"/>
+<text x="130" y="624" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="24" font-weight="800" fill="#172B4D" text-anchor="start">What Jira search can read</text>
+<rect x="130" y="648" width="110" height="44" rx="22" fill="#E3FCEF"/><text x="185.0" y="678" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="20" font-weight="700" fill="#006644" text-anchor="middle">✓ title</text>
+<rect x="252" y="648" width="170" height="44" rx="22" fill="#E3FCEF"/><text x="337.0" y="678" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="20" font-weight="700" fill="#006644" text-anchor="middle">✓ description</text>
+<rect x="434" y="648" width="150" height="44" rx="22" fill="#E3FCEF"/><text x="509.0" y="678" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="20" font-weight="700" fill="#006644" text-anchor="middle">✓ file name</text>
+<rect x="596" y="648" width="220" height="44" rx="22" fill="#FFEBE6"/><text x="706.0" y="678" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="20" font-weight="700" fill="#BF2600" text-anchor="middle">✗ text on the page</text>
+<text x="130" y="726" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="22" font-weight="400" fill="#6B778C" text-anchor="start">The invoice itself is a picture: Jira cannot read it.</text>
+<path d="M640,504 C760,470 860,470 1000,420" stroke="#97A0AF" stroke-width="4" fill="none" stroke-dasharray="10 8" marker-end="url(#arb)"/>
+<g filter="url(#sh)"><rect x="1010" y="230" width="810" height="640" rx="10" fill="#FAFAF2" stroke="#97A0AF" stroke-width="2"/></g>
+<text x="1060" y="300" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="40" font-weight="800" fill="#111" text-anchor="start">INVOICE</text>
+<text x="1760" y="300" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="26" font-weight="400" fill="#111" text-anchor="end">No. 2026-0417</text>
+<rect x="1050" y="334" width="720" height="2" fill="#111" opacity="0.5"/>
+<rect x="1046" y="358" width="730" height="48" rx="8" fill="#FFD25A" opacity="0.75"/><text x="1060" y="392" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="30" font-weight="400" fill="#111" text-anchor="start">Cloud hosting, monthly plan</text>
+<text x="1760" y="392" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="30" font-weight="400" fill="#111" text-anchor="end">480.00 USD</text>
+<text x="1060" y="456" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="30" font-weight="400" fill="#111" text-anchor="start">Premium support, 24x7</text>
+<text x="1760" y="456" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="30" font-weight="400" fill="#111" text-anchor="end">620.00 USD</text>
+<text x="1060" y="520" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="30" font-weight="400" fill="#111" text-anchor="start">Payment gateway integration</text>
+<text x="1760" y="520" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="30" font-weight="400" fill="#111" text-anchor="end">150.00 USD</text>
+<rect x="1050" y="600" width="720" height="2" fill="#111" opacity="0.5"/>
+<text x="1060" y="656" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="34" font-weight="700" fill="#111" text-anchor="start">Total amount due: 1250.00 USD</text>
+<text x="1060" y="716" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="26" font-weight="400" fill="#444" text-anchor="start">Payment is due within 30 days.</text>
+<rect x="1250" y="770" width="520" height="62" rx="12" fill="#FFEBE6" stroke="#DE350B" stroke-width="2"/><text x="1510" y="810" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="26" font-weight="800" fill="#BF2600" text-anchor="middle">Only pixels: no words are stored</text>
+<g filter="url(#sh)"><rect x="90" y="790" width="830" height="80" rx="16" fill="#fff" stroke="#97A0AF" stroke-width="2"/></g>
+<circle cx="134" cy="830" r="12" fill="none" stroke="#6B778C" stroke-width="4"/><path d="M143,839 L154,850" stroke="#6B778C" stroke-width="4" stroke-linecap="round"/>
+<text x="176" y="840" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="28" font-weight="600" fill="#172B4D" text-anchor="start">cloud hosting payment</text>
+<text x="890" y="840" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="28" font-weight="800" fill="#DE350B" text-anchor="end">0 results</text>
+</svg>

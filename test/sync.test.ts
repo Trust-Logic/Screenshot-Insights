@@ -81,7 +81,7 @@ describe("startDiscovery (the hourly trigger)", () => {
 });
 
 describe("discover", () => {
-  it("marks only the PNGs of the window that are small enough and not indexed", async () => {
+  it("marks only the images (PNG, JPEG) of the window that are small enough and not indexed", async () => {
     mocks.search.mockResolvedValue({
       issues: [
         {
@@ -89,7 +89,8 @@ describe("discover", () => {
           attachments: [
             png("known"),
             png("fresh"),
-            png("jpeg", { mimeType: "image/jpeg" }),
+            png("scan", { mimeType: "image/jpeg" }),
+            png("document", { mimeType: "application/pdf" }),
             png("huge", { size: 9 * 1024 * 1024 }),
             png("old", { created: "2026-01-01T00:00:00.000+0000" }),
           ],
@@ -103,7 +104,10 @@ describe("discover", () => {
     const insert = recordedQueries().find((q) => q.op === "insert")!;
     expect(insert.steps.map((s) => s.name)).toContain("ignore");
     const rows = stepArgs(insert, "values")![0] as { attachmentId: string; issueKey: string }[];
-    expect(rows.map((r) => [r.attachmentId, r.issueKey])).toEqual([["fresh", "KEY-1"]]);
+    expect(rows.map((r) => [r.attachmentId, r.issueKey])).toEqual([
+      ["fresh", "KEY-1"],
+      ["scan", "KEY-1"],
+    ]);
     expect(mocks.pushed).toEqual([]);
   });
 

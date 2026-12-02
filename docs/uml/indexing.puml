@@ -1,5 +1,5 @@
 @startuml indexing
-title Indexing a screenshot attached to an issue
+title Indexing an image (document scan or screenshot) attached to an issue
 skinparam shadowing false
 skinparam defaultFontName Helvetica
 skinparam sequenceMessageAlign center
@@ -15,14 +15,14 @@ participant "Forge Realtime" as rt
 participant "Issue panels\n(this and related issues)" as panels
 participant "Admin page" as admin
 
-User -> jira : attach a PNG to an issue
+User -> jira : attach a PNG or JPEG to an issue
 jira -> trigger : avi:jira:created / updated:issue
 trigger -> queue : { issueKey }
 queue -> consumer
-consumer -> jira : list attachments (PNG, up to 8 MB)
+consumer -> jira : list attachments (PNG or JPEG, up to 8 MB)
 consumer -> sql : which attachments are already indexed?
 loop each new image
-  consumer -> jira : download the PNG (as app)
+  consumer -> jira : download the image (as app)
   consumer -> consumer : OCR -> tokens, error lines, full text
   consumer -> consumer : embeddings of the text and of its 4 quarters
 end

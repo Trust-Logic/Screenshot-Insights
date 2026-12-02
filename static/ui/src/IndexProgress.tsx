@@ -130,8 +130,8 @@ export const IndexProgress = () => {
       )}
       {progress.status === "stalled" && (
         <Note tone="warning" title="Indexing has stopped">
-          {progress.pending} screenshot(s) are waiting, but no indexing batch is running. Press
-          Index now to continue.
+          {progress.pending} image(s) are waiting, but no indexing batch is running. Press Index now
+          to continue.
         </Note>
       )}
       <Inline space="space.100" alignBlock="center">
@@ -139,7 +139,8 @@ export const IndexProgress = () => {
           Index now
         </Button>
         <Muted>
-          The scan runs every hour on its own. Start it now to look for new screenshots at once.
+          The scan runs every hour on its own. Start it now to look for new documents and
+          screenshots at once.
         </Muted>
       </Inline>
       {started && (

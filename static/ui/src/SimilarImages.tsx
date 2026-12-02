@@ -58,7 +58,7 @@ const MatchCard = ({ match, onLinked }: { match: SimilarMatch; onLinked: () => v
   return (
     <ResultBox
       good={match.verdict === "same" || match.sameError}
-      title={`${match.sameError ? "Same error text" : match.verdict === "same" ? "Same screen" : "Similar screen"} in ${match.issueKey} (${percent(match.similarity)} match)`}
+      title={`${match.sameError ? "Same error text" : match.verdict === "same" ? "Same page" : "Similar page"} in ${match.issueKey} (${percent(match.similarity)} match)`}
     >
       <Stack space="space.100">
         <Inline space="space.100" alignBlock="center">
@@ -99,7 +99,7 @@ async function rovoPrompt(): Promise<string> {
   } catch {
     key = undefined;
   }
-  return `Find issues with screenshots similar to the screenshots of ${key ?? "this issue"}`;
+  return `Find issues with documents or screenshots similar to those of ${key ?? "this issue"}`;
 }
 
 export const SimilarImages = () => {
@@ -130,7 +130,7 @@ export const SimilarImages = () => {
     void load();
   }, [load]);
 
-  // Newly attached images are indexed in the background. When that is done, or a screenshot that
+  // Newly attached images are indexed in the background. When that is done, or an image that
   // matches ours was indexed in another issue, the indexer sends an event to the channel of THIS
   // issue (it knows which issues are related), and the panel looks again. There is no polling. The
   // event carries no data: findSimilar answers.
@@ -155,14 +155,14 @@ export const SimilarImages = () => {
     );
   }
   if (!result) {
-    return <Note loading title="Looking for similar screenshots…" />;
+    return <Note loading title="Looking for similar documents…" />;
   }
   if (result.imageCount === 0) return null;
 
   return (
     <Stack space="space.100">
       {result.pending > 0 && (
-        <Note tone="discovery" loading title="Reading new screenshots…">
+        <Note tone="discovery" loading title="Reading new documents and screenshots…">
           <Inline space="space.100" alignBlock="center">
             <span>
               {result.pending} image(s) of this issue are being read (OCR) and compared with other
@@ -178,7 +178,9 @@ export const SimilarImages = () => {
         <MatchCard key={m.issueKey} match={m} onLinked={load} />
       ))}
       {result.pending === 0 && result.matches.length === 0 && (
-        <Note title="No similar screenshots">No similar screenshots found in other issues.</Note>
+        <Note title="No similar documents">
+          No similar documents or screenshots found in other issues.
+        </Note>
       )}
       <Inline>
         <AskRovo getPrompt={rovoPrompt} />

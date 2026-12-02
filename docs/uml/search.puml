@@ -1,5 +1,5 @@
 @startuml search
-title Similar screenshots (issue panel) and search (global page)
+title Similar documents (issue panel) and search (global page)
 skinparam shadowing false
 skinparam defaultFontName Helvetica
 skinparam sequenceMessageAlign center
@@ -14,7 +14,7 @@ participant "Jira (as the user)" as jira
 == Issue panel: findSimilar ==
 User -> panel : opens an issue
 panel -> backend : findSimilar
-backend -> jira : attachments of the issue (PNG, in the window)
+backend -> jira : attachments of the issue (PNG or JPEG, in the window)
 backend -> sql : index rows of these images
 loop each own image
   backend -> sql : filter by created_at (CTE), then VEC_COSINE_DISTANCE\n(whole text + quarters) -> candidates
@@ -36,11 +36,16 @@ backend -> sql : LIKE on the OCR text (created_at first)
 backend -> backend : embed the query (MiniLM)
 backend -> sql : nearest vectors (whole + chunks)
 backend -> backend : Reciprocal Rank Fusion
-backend -> jira : visibility check of every issue
+par at the same time
+  backend -> jira : JQL (as the user): summary ~ words OR description ~ words
+else
+  backend -> jira : JQL (as the user): key in (issues of the found images)\n(their summary and status; no access -> the screenshot is dropped)
+end
+backend -> backend : order: in Jira and in an image, then in Jira only,\nthen in an image only
 backend --> page : results with snippets
 
 == Global page: searchImage ==
-User -> page : pastes or drops a screenshot
+User -> page : pastes or drops a scan or screenshot
 page -> backend : searchImage (JPEG, up to 6 MB)
 backend -> backend : OCR + embeddings (whole + quarters)
 backend -> sql : candidates, then the same match rule

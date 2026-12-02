@@ -20,6 +20,7 @@ const hit = (over: Record<string, unknown> = {}) => ({
   filename: "error.png",
   similarity: null,
   textMatch: true,
+  issueTextMatch: false,
   snippet: "Failed to load dashboard: invalid JQL",
   ...over,
 });
@@ -63,7 +64,7 @@ describe("SearchPage: search by words", () => {
   it("searches the trimmed words and shows the results", async () => {
     const user = userEvent.setup();
     render(<SearchPage />);
-    await user.type(screen.getByPlaceholderText(/failed to load dashboard/), "  invalid JQL  ");
+    await user.type(screen.getByPlaceholderText(/total amount due/), "  invalid JQL  ");
     await user.click(screen.getByRole("button", { name: "Search" }));
     expect(bridge.invoke).toHaveBeenCalledWith("searchText", { query: "invalid JQL" });
     expect(await screen.findByText("KEY-1 · Dashboard fails to load")).toBeInTheDocument();
@@ -75,14 +76,14 @@ describe("SearchPage: search by words", () => {
   it("searches when Enter is pressed", async () => {
     const user = userEvent.setup();
     render(<SearchPage />);
-    await user.type(screen.getByPlaceholderText(/failed to load dashboard/), "dashboard{Enter}");
+    await user.type(screen.getByPlaceholderText(/total amount due/), "dashboard{Enter}");
     expect(calls("searchText")).toHaveLength(1);
   });
 
   it("does not search for an empty query", async () => {
     const user = userEvent.setup();
     render(<SearchPage />);
-    await user.type(screen.getByPlaceholderText(/failed to load dashboard/), "   ");
+    await user.type(screen.getByPlaceholderText(/total amount due/), "   ");
     await user.click(screen.getByRole("button", { name: "Search" }));
     expect(bridge.invoke).not.toHaveBeenCalled();
   });
@@ -90,10 +91,7 @@ describe("SearchPage: search by words", () => {
   it("marks the searched words in the text of the screenshot", async () => {
     const user = userEvent.setup();
     render(<SearchPage />);
-    await user.type(
-      screen.getByPlaceholderText(/failed to load dashboard/),
-      "dashboard jql{Enter}",
-    );
+    await user.type(screen.getByPlaceholderText(/total amount due/), "dashboard jql{Enter}");
     await screen.findByText("KEY-1 · Dashboard fails to load");
     const marked = [...document.querySelectorAll("mark")].map((m) => m.textContent?.toLowerCase());
     expect(marked).toEqual(["dashboard", "jql"]);
@@ -102,7 +100,7 @@ describe("SearchPage: search by words", () => {
   it("does not choke on regular-expression characters in the query", async () => {
     const user = userEvent.setup();
     render(<SearchPage />);
-    await user.type(screen.getByPlaceholderText(/failed to load dashboard/), "a.b (c+) [x]{Enter}");
+    await user.type(screen.getByPlaceholderText(/total amount due/), "a.b (c+) [x]{Enter}");
     expect(await screen.findByText("KEY-1 · Dashboard fails to load")).toBeInTheDocument();
   });
 
@@ -112,16 +110,36 @@ describe("SearchPage: search by words", () => {
       results: [hit({ similarity: 0.8, textMatch: false, verdict: "same", status: "" })],
     });
     render(<SearchPage />);
-    await user.type(screen.getByPlaceholderText(/failed to load dashboard/), "dashboard{Enter}");
+    await user.type(screen.getByPlaceholderText(/total amount due/), "dashboard{Enter}");
     expect(await screen.findByText("80% semantic")).toBeInTheDocument();
-    expect(screen.getByText("same screen")).toBeInTheDocument();
+    expect(screen.getByText("same page")).toBeInTheDocument();
+    expect(screen.queryByText("text match")).not.toBeInTheDocument();
+  });
+
+  it("shows an issue found by its summary or description, which has no screenshot", async () => {
+    const user = userEvent.setup();
+    response = () => ({
+      results: [
+        hit({
+          attachmentId: "",
+          filename: "",
+          textMatch: false,
+          issueTextMatch: true,
+          snippet: "",
+        }),
+      ],
+    });
+    render(<SearchPage />);
+    await user.type(screen.getByPlaceholderText(/total amount due/), "dashboard{Enter}");
+    expect(await screen.findByText("in summary or description")).toBeInTheDocument();
+    expect(screen.queryByText("error.png")).not.toBeInTheDocument();
     expect(screen.queryByText("text match")).not.toBeInTheDocument();
   });
 
   it("opens the issue of a result", async () => {
     const user = userEvent.setup();
     render(<SearchPage />);
-    await user.type(screen.getByPlaceholderText(/failed to load dashboard/), "dashboard{Enter}");
+    await user.type(screen.getByPlaceholderText(/total amount due/), "dashboard{Enter}");
     await user.click(await screen.findByRole("button", { name: "Open KEY-1" }));
     expect(bridge.router.navigate).toHaveBeenCalledWith("/browse/KEY-1");
   });
@@ -130,7 +148,7 @@ describe("SearchPage: search by words", () => {
     const user = userEvent.setup();
     response = () => ({ results: [] });
     render(<SearchPage />);
-    await user.type(screen.getByPlaceholderText(/failed to load dashboard/), "nothing{Enter}");
+    await user.type(screen.getByPlaceholderText(/total amount due/), "nothing{Enter}");
     expect(await screen.findByText("Nothing found")).toBeInTheDocument();
   });
 
@@ -138,8 +156,10 @@ describe("SearchPage: search by words", () => {
     const user = userEvent.setup();
     bridge.invoke.mockImplementation(() => new Promise(() => undefined));
     render(<SearchPage />);
-    await user.type(screen.getByPlaceholderText(/failed to load dashboard/), "dashboard{Enter}");
-    expect(await screen.findByText("Searching the screenshots…")).toBeInTheDocument();
+    await user.type(screen.getByPlaceholderText(/total amount due/), "dashboard{Enter}");
+    expect(
+      await screen.findByText("Searching documents, screenshots and issues…"),
+    ).toBeInTheDocument();
   });
 
   it("shows an error and no results when the search fails", async () => {
@@ -148,7 +168,7 @@ describe("SearchPage: search by words", () => {
       throw new Error("search failed");
     });
     render(<SearchPage />);
-    await user.type(screen.getByPlaceholderText(/failed to load dashboard/), "dashboard{Enter}");
+    await user.type(screen.getByPlaceholderText(/total amount due/), "dashboard{Enter}");
     expect(await screen.findByText("Something went wrong")).toBeInTheDocument();
     expect(screen.getByText("search failed")).toBeInTheDocument();
     expect(screen.queryByText("Nothing found")).not.toBeInTheDocument();
@@ -163,7 +183,7 @@ describe("SearchPage: search by a screenshot", () => {
     // 4000 x 1000 -> the long side is cut to 2000
     expect(bridge.invoke).toHaveBeenCalledWith("searchImage", { imageBase64: "2000x500" });
     expect(await screen.findByText("KEY-1 · Dashboard fails to load")).toBeInTheDocument();
-    expect(screen.getByAltText("Query screenshot")).toHaveAttribute("src", "blob:preview");
+    expect(screen.getByAltText("Query image")).toHaveAttribute("src", "blob:preview");
   });
 
   it("releases the preview when another search replaces it", async () => {
@@ -175,14 +195,14 @@ describe("SearchPage: search by a screenshot", () => {
     expect(URL.revokeObjectURL).not.toHaveBeenCalled();
     await user.upload(fileInput(), image());
     await waitFor(() => expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:first"));
-    expect(screen.getByAltText("Query screenshot")).toHaveAttribute("src", "blob:second");
+    expect(screen.getByAltText("Query image")).toHaveAttribute("src", "blob:second");
   });
 
   it("releases the preview when the page is closed", async () => {
     const user = userEvent.setup();
     const { unmount } = render(<SearchPage />);
     await user.upload(fileInput(), image());
-    await screen.findByAltText("Query screenshot");
+    await screen.findByAltText("Query image");
     unmount();
     expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:preview");
   });
@@ -193,7 +213,7 @@ describe("SearchPage: search by a screenshot", () => {
     render(<SearchPage />);
     await user.upload(fileInput(), image());
     await screen.findByText("KEY-1 · Dashboard fails to load");
-    expect(screen.queryByAltText("Query screenshot")).not.toBeInTheDocument();
+    expect(screen.queryByAltText("Query image")).not.toBeInTheDocument();
   });
 
   it("does not scale up a small screenshot", async () => {
@@ -265,7 +285,7 @@ describe("SearchPage: search by a screenshot", () => {
 
   it("searches by a screenshot dropped on the page", async () => {
     render(<SearchPage />);
-    const zone = screen.getByText(/Search by screenshot/).closest("div[class]")!
+    const zone = screen.getByText(/Search by a scan or screenshot/).closest("div[class]")!
       .parentElement!.parentElement!;
     fireEvent.drop(zone, { dataTransfer: { files: [image()] } });
     await waitFor(() => expect(calls("searchImage")).toHaveLength(1));
@@ -273,7 +293,7 @@ describe("SearchPage: search by a screenshot", () => {
 
   it("ignores a dropped file that is not an image", async () => {
     render(<SearchPage />);
-    const zone = screen.getByText(/Search by screenshot/).closest("div[class]")!
+    const zone = screen.getByText(/Search by a scan or screenshot/).closest("div[class]")!
       .parentElement!.parentElement!;
     fireEvent.drop(zone, {
       dataTransfer: { files: [new File(["x"], "a.pdf", { type: "application/pdf" })] },
@@ -292,7 +312,7 @@ describe("SearchPage: search by a screenshot", () => {
 });
 
 describe("SearchPage: Ask Rovo", () => {
-  const input = () => screen.getByPlaceholderText(/failed to load dashboard/);
+  const input = () => screen.getByPlaceholderText(/total amount due/);
 
   it("asks the agent about the searched words, not about what is typed later", async () => {
     bridge.rovo.isEnabled.mockResolvedValue(true);
@@ -306,8 +326,8 @@ describe("SearchPage: Ask Rovo", () => {
     expect(bridge.rovo.open).toHaveBeenCalledWith({
       type: "forge",
       agentKey: "screenshot-insights-agent",
-      agentName: "Screenshot Insights",
-      prompt: 'Which issues have a screenshot with the text "invalid JQL"?',
+      agentName: "Similar Issue Finder",
+      prompt: 'Which issues have a document or screenshot with the words "invalid JQL"?',
     });
   });
 

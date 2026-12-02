@@ -58,3 +58,6 @@ build-static/
 .container-service-assets/
 ai-lib/dist/
 coverage/
+
+# generated video and voice-over (python3 docs/video/build_video.py)
+docs/video/render/

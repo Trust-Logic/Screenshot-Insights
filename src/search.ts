@@ -7,7 +7,7 @@ import { getAi } from "./ai";
 import { findCandidates } from "./candidates";
 import { forgeSQL } from "./db";
 import { imageIndex } from "./entities";
-import { fetchIssueSummary } from "./jira";
+import { fetchIssueSummary, fetchIssuesByKeys, IssueHit, searchIssuesByText } from "./jira";
 import { getWindowCutoff } from "./settings";
 import {
   chunkTexts,
@@ -40,6 +40,8 @@ interface SearchResult {
   similarity: number | null;
   /** The query words occur in the stored OCR text (SQL LIKE). */
   textMatch: boolean;
+  /** The query words occur in the summary or description of the issue (JQL, as the user). */
+  issueTextMatch: boolean;
   /** Part of the OCR text around the first matching word. */
   snippet: string;
   verdict?: Verdict;
@@ -102,10 +104,23 @@ interface Scored {
   verdict?: Verdict;
 }
 
-/** Fills in issue data, drops images of issues the user cannot see, keeps the best MAX_RESULTS. */
-async function finish(scored: Scored[], words: string[]): Promise<SearchResult[]> {
+/** Gives the data of the issues in one request (before the per-issue requests are tried). */
+type Prefetch = (keys: string[]) => Promise<IssueHit[]>;
+
+/**
+ * Fills in issue data, drops images of issues the user cannot see, keeps the best MAX_RESULTS.
+ * `prefetch` may know many issues at once; the others are asked one by one, as the user.
+ */
+async function finish(
+  scored: Scored[],
+  words: string[],
+  prefetch?: Prefetch,
+): Promise<SearchResult[]> {
   const ranked = scored.sort((a, b) => b.score - a.score).slice(0, MAX_RESULTS * 2);
-  if (ranked.length === 0) return [];
+  if (ranked.length === 0) {
+    await prefetch?.([]);
+    return [];
+  }
   const rows = await forgeSQL
     .select({
       attachmentId: imageIndex.attachmentId,
@@ -121,8 +136,13 @@ async function finish(scored: Scored[], words: string[]): Promise<SearchResult[]
       ),
     );
   const byId = new Map(rows.map((r) => [r.attachmentId, r]));
+  const known = new Map(
+    ((await prefetch?.([...new Set(rows.map((r) => r.issueKey))])) ?? []).map((h) => [h.key, h]),
+  );
   const issues = new Map<string, Promise<{ summary: string; status: string } | null>>();
   const issueInfo = (key: string) => {
+    const hit = known.get(key);
+    if (hit) return Promise.resolve({ summary: hit.summary, status: hit.status });
     if (!issues.has(key)) issues.set(key, fetchIssueSummary(key));
     return issues.get(key)!;
   };
@@ -140,6 +160,7 @@ async function finish(scored: Scored[], words: string[]): Promise<SearchResult[]
       ...info,
       similarity: item.similarity,
       textMatch: item.textMatch,
+      issueTextMatch: false,
       verdict: item.verdict,
       snippet: snippetOf(row.text, words),
     });
@@ -148,7 +169,17 @@ async function finish(scored: Scored[], words: string[]): Promise<SearchResult[]
   return results;
 }
 
-/** Words typed by the user: SQL LIKE on the OCR text plus semantic search, fused with RRF. */
+/** A failed Jira request must never break the screenshot search: it means "no hits". */
+const orNone = (request: Promise<IssueHit[]>): Promise<IssueHit[]> => request.catch(() => []);
+
+/**
+ * Words typed by the user. First the screenshots: SQL LIKE on the OCR text plus semantic search,
+ * fused with RRF. Then Jira, as the user, with two JQL requests at the same time: the words in the
+ * summary and description, and `key in (<issues of the found screenshots>)` (their data, and
+ * the check that the user can see them). Order of the answer: found in Jira and on a screenshot,
+ * then found in Jira only (no screenshot), then found on a screenshot only. If Jira fails, each
+ * issue is asked one by one and only the screenshot results are returned.
+ */
 export async function searchByText(query: string): Promise<SearchResponse> {
   const words = queryWords(query);
   if (words.length === 0) return { results: [] };
@@ -178,7 +209,37 @@ export async function searchByText(query: string): Promise<SearchResponse> {
   };
   likeIds.forEach((id, rank) => add(id, rank, { textMatch: true }));
   semanticIds.forEach((id, rank) => add(id, rank, {}));
-  return { results: await finish([...scored.values()], words) };
+
+  let byText: IssueHit[] = [];
+  const prefetch: Prefetch = async (keys) => {
+    const [text, data] = await Promise.all([
+      orNone(searchIssuesByText(words)),
+      orNone(fetchIssuesByKeys(keys)),
+    ]);
+    byText = text;
+    return [...data, ...text];
+  };
+  const screenshots = await finish([...scored.values()], words, prefetch);
+
+  const inJira = new Set(byText.map((h) => h.key));
+  const shown = new Set(screenshots.map((r) => r.issueKey));
+  const flagged = screenshots.map((r) => ({ ...r, issueTextMatch: inJira.has(r.issueKey) }));
+  const jiraOnly: SearchResult[] = byText
+    .filter((h) => !shown.has(h.key))
+    .map((h) => ({
+      attachmentId: "",
+      issueKey: h.key,
+      summary: h.summary,
+      status: h.status,
+      filename: "",
+      similarity: null,
+      textMatch: false,
+      issueTextMatch: true,
+      snippet: "",
+    }));
+  const both = flagged.filter((r) => r.issueTextMatch);
+  const screenshotOnly = flagged.filter((r) => !r.issueTextMatch);
+  return { results: [...both, ...jiraOnly, ...screenshotOnly].slice(0, MAX_RESULTS) };
 }
 
 /**
