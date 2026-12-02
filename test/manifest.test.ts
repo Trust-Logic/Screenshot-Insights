@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { parse } from "yaml";
@@ -13,6 +13,19 @@ interface Manifest {
 const manifest = parse(read("manifest.yml")) as Manifest;
 const keys = (module: string) => (manifest.modules[module] ?? []).map((m) => m.key);
 const functions = keys("function");
+
+describe("the icons of the modules", () => {
+  const withIcon = ["jira:issuePanel", "jira:globalPage", "jira:adminPage"].flatMap((module) =>
+    (manifest.modules[module] ?? []).map((m) => ({ module, key: m.key, icon: String(m.icon) })),
+  );
+
+  it.each(withIcon)("$module $key uses a file of the Custom UI", ({ icon }) => {
+    const [, resource, file] = /^resource:([\w-]+);(.+)$/.exec(icon) ?? [];
+    expect(resource).toBe("main");
+    // the Custom UI serves static/ui/public (copied to its build by Vite)
+    expect(existsSync(path.join(root, "static/ui/public", file))).toBe(true);
+  });
+});
 
 describe("the Rovo modules of the manifest", () => {
   const agent = manifest.modules["rovo:agent"][0] as {

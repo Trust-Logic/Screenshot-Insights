@@ -191,7 +191,7 @@ ai-lib/                 sidecar bundle: transformers.js (ONNX) + tesseract.js
 models/                 all-MiniLM-L6-v2 (local, no network access at runtime)
 ocr-data/               eng.traineddata
 skills/                 Rovo skills (SKILL.md): how to use the actions, the app help
-static/ui/               Custom UI (React + Atlaskit + Vite)
+static/ui/               Custom UI (React + Atlaskit + Vite); public/ holds the app icon
 ```
 
 ## Prerequisites
