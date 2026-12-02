@@ -14,7 +14,7 @@ digraph Architecture {
 
     issue   [label=<<B>Issue</B><BR/><FONT POINT-SIZE="10">PNG / JPEG / PDF attachments</FONT>>, shape=folder, fillcolor="#FFFFFF", color="#0052CC"];
     events  [label=<<B>Issue events</B><BR/><FONT POINT-SIZE="10">created / updated</FONT>>, shape=cds, fillcolor="#FFFFFF", color="#0052CC"];
-    api     [label=<<B>Jira REST API</B><BR/><FONT POINT-SIZE="10">attachments · issue links · text search (JQL)</FONT>>, fillcolor="#FFFFFF", color="#0052CC"];
+    api     [label=<<B>Jira REST API</B><BR/><FONT POINT-SIZE="10">attachments · issue data · text search (JQL)</FONT>>, fillcolor="#FFFFFF", color="#0052CC"];
   }
 
   // ───────────── Custom UI ─────────────
@@ -22,7 +22,7 @@ digraph Architecture {
     label=<<B>Forge Custom UI</B> <FONT POINT-SIZE="11">(React + Atlaskit)</FONT>>; labeljust=l; fontsize=15; fontcolor="#403294";
     style="rounded,filled"; color="#998DD9"; fillcolor="#EAE6FF"; penwidth=1.6;
 
-    panel [label=<<B>Issue Panel</B><BR/><FONT POINT-SIZE="10">jira:issuePanel</FONT><BR/><FONT POINT-SIZE="10" COLOR="#6B778C">similar documents · changed words · link issues</FONT>>, fillcolor="#FFFFFF", color="#6554C0"];
+    panel [label=<<B>Issue Panel</B><BR/><FONT POINT-SIZE="10">jira:issuePanel</FONT><BR/><FONT POINT-SIZE="10" COLOR="#6B778C">similar documents · changed words · open the issue</FONT>>, fillcolor="#FFFFFF", color="#6554C0"];
     page  [label=<<B>Global Page</B><BR/><FONT POINT-SIZE="10">jira:globalPage</FONT><BR/><FONT POINT-SIZE="10" COLOR="#6B778C">search by words or by image</FONT>>, fillcolor="#FFFFFF", color="#6554C0"];
   }
 
@@ -88,7 +88,7 @@ digraph Architecture {
   // ───────────── Query flow (blue/teal) ─────────────
   resolver -> chunk  [label=" VEC_COSINE_DISTANCE", color="#0052CC", fontcolor="#0052CC", penwidth=2];
   resolver -> idx    [color="#0052CC", penwidth=2];
-  resolver -> api    [label=" attachments · links\n(as user)", color="#0052CC", fontcolor="#0052CC", style=dashed, constraint=false];
+  resolver -> api    [label=" attachments\n(as user)", color="#0052CC", fontcolor="#0052CC", style=dashed, constraint=false];
 
   search -> ocr   [label=" image\nquery", color="#00B8D9", fontcolor="#008DA6", penwidth=2, constraint=false];
   search -> llm   [label=" text query", color="#00B8D9", fontcolor="#008DA6", penwidth=2, constraint=false];

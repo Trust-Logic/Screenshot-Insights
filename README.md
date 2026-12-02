@@ -99,10 +99,10 @@ rovo:mcp    ──────────────────────�
 
 **Actions** (`src/agent.ts`). They answer with issues, not images: a Rovo answer is text, so every issue comes as its key, a link, summary, status and why it matches.
 
-| Action                  | Input      | What it returns                                                                                                                                                                                                                                                                                   |
-| ----------------------- | ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `find-similar-issues`   | `issueKey` | The same search and rule as the issue panel (`findSimilarMatches`, `src/similar.ts`): up to 3 issues with the similarity, the verdict (same page / similar / same error text), the documents compared and whether the issues are linked; also how many documents of the issue are not indexed yet |
-| `search-issues-by-text` | `query`    | The same search as the global page (`searchByText`): the best image of each issue (or an issue found only by its summary or description), at most 10 issues, with the text found on it                                                                                                            |
+| Action                  | Input      | What it returns                                                                                                                                                                                                                                                 |
+| ----------------------- | ---------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `find-similar-issues`   | `issueKey` | The same search and rule as the issue panel (`findSimilarMatches`, `src/similar.ts`): up to 3 issues with the similarity, the verdict (same page / similar / same error text), the documents compared; also how many documents of the issue are not indexed yet |
+| `search-issues-by-text` | `query`    | The same search as the global page (`searchByText`): the best image of each issue (or an issue found only by its summary or description), at most 10 issues, with the text found on it                                                                          |
 
 Both only read (`actionVerb: GET`). Every issue is loaded as the user who asks, so issues the user cannot see never appear, and a failure comes back as a short message with no details (they are in the log). The text search embeds the query, so it runs in its own function, apart from the one that only reads the index.
 
@@ -113,7 +113,7 @@ Both only read (`actionVerb: GET`). Every issue is loaded as the user who asks, 
 | Skill               | File                                | What it holds                                                                                                                                                                                        |
 | ------------------- | ----------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `find-similar-docs` | `skills/find-similar-docs/SKILL.md` | Which action to use (by an issue key or by words from a screen), how to answer, what to say when the answer is empty or incomplete, and what never to do (invent issues, call two issues duplicates) |
-| `finder-help`       | `skills/finder-help/SKILL.md`       | The help: what the app does, where to use it, how to read a match, why a document may be missing (PNG or JPEG, 8 MB, English, look-back window), privacy                                             |
+| `finder-help`       | `skills/finder-help/SKILL.md`       | The help: what the app does, where to use it, how to read a match, why a document may be missing (PNG, JPEG or PDF, 8 MB, English, look-back window), privacy                                        |
 
 A skill that uses actions lists them in `dependencies.tools` and in `allowed-tools`. The help is plain text, so when behaviour changes (formats, limits, window) update it together with this README. `test/manifest.test.ts` checks that the manifest and the skills agree (names, descriptions, tools, the agent using them).
 
@@ -143,17 +143,20 @@ The diagrams above are PlantUML (`docs/uml/*.puml`) rendered to SVG next to the 
 
 The memory limits of Forge functions drive the layout. One bundle, several functions (`manifest.yml`). The functions that load the OCR or the models (`searchResolver`, `agentSearch`, `indexConsumer`, `indexBatchConsumer`) are set to the most memory Forge allows, 1024 MB (`runtime.memoryMB`; the default is 512 MB, and more memory also gives more CPU), and the panel and the light functions keep the default:
 
-| Function             | Handler                   | Purpose                                                                    |
-| -------------------- | ------------------------- | -------------------------------------------------------------------------- |
-| `resolver`           | `index.handler`           | Issue panel: similar-image lookup, linking. **Never loads the AI models.** |
-| `searchResolver`     | `index.handlerSearch`     | Global page: embeddings + OCR of the query.                                |
-| `adminResolver`      | `index.handlerAdmin`      | Admin / configure page: reads and saves the settings.                      |
-| `onIssueEvent`       | `index.handlerIssueEvent` | Light trigger, only enqueues the issue.                                    |
-| `indexConsumer`      | `index.handlerIndexQueue` | OCR + embeddings, writes the index (300 s timeout).                        |
-| `onSchedule`         | `index.handlerSchedule`   | Hourly scheduled trigger: puts a scan on the `discover-queue`.             |
-| `discoverConsumer`   | `index.handlerDiscover`   | Finds the images that are not indexed and marks them as `index_task` rows. |
-| `indexBatchConsumer` | `index.handlerIndexBatch` | Indexes one batch of tasks, then queues the next batch after a pause.      |
-| `runSchemaMigration` | `index.handlerMigration`  | Applies migrations on app install/upgrade.                                 |
+| Function             | Handler                       | Purpose                                                                                      |
+| -------------------- | ----------------------------- | -------------------------------------------------------------------------------------------- |
+| `resolver`           | `index.handler`               | Issue panel: similar-document lookup. **Never loads the AI models.**                         |
+| `searchResolver`     | `index.handlerSearch`         | Global page: embeddings + OCR of the query.                                                  |
+| `agentFindSimilar`   | `index.handlerAgentSimilar`   | Rovo action: similar issues of an issue (reads the index, no models).                        |
+| `agentSearch`        | `index.handlerAgentSearch`    | Rovo action: search by words (embeds the query and reranks, so the models are loaded).       |
+| `adminResolver`      | `index.handlerAdmin`          | Admin / configure page: reads and saves the settings.                                        |
+| `onIssueEvent`       | `index.handlerIssueEvent`     | Light trigger, only enqueues the issue.                                                      |
+| `indexConsumer`      | `index.handlerIndexQueue`     | OCR + embeddings, writes the index (300 s timeout).                                          |
+| `onSchedule`         | `index.handlerSchedule`       | Hourly scheduled trigger: puts a scan on the `discover-queue`.                               |
+| `discoverConsumer`   | `index.handlerDiscover`       | Finds the images that are not indexed and marks them as `index_task` rows.                   |
+| `indexBatchConsumer` | `index.handlerIndexBatch`     | Indexes one batch of tasks, then queues the next batch after a pause.                        |
+| `runSchemaMigration` | `index.handlerMigration`      | Applies migrations on app install/upgrade.                                                   |
+| `dropMigrations`     | `index.handlerDropMigrations` | **Temporary**, until there is a production version: drops every table (never in production). |
 
 Other details:
 

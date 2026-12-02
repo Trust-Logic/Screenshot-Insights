@@ -58,7 +58,7 @@ resolvers --> sql : filter by date,\nthen vector search
 actions --> sql
 resolvers --> engines : embed the query
 actions --> engines
-resolvers --> rest : visibility, links\n(as the user)
+resolvers --> rest : visibility, issue data\n(as the user)
 actions --> rest
 resolvers --> kvs
 
