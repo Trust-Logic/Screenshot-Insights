@@ -6,7 +6,7 @@ const mocks = vi.hoisted(() => ({
   requestJira: vi.fn(),
   kvsGet: vi.fn(),
   kvsSet: vi.fn(),
-  applySchemaMigrations: vi.fn(),
+  ensureSchema: vi.fn(),
   findCandidates: vi.fn(),
   searchByText: vi.fn(),
   searchByImage: vi.fn(),
@@ -39,9 +39,14 @@ vi.mock("@forge/events", () => ({
   },
 }));
 vi.mock("@forge/kvs", () => ({ kvs: { get: mocks.kvsGet, set: mocks.kvsSet } }));
-vi.mock("forge-sql-orm", async (importActual) => ({
-  ...(await importActual<typeof import("forge-sql-orm")>()),
-  applySchemaMigrations: mocks.applySchemaMigrations,
+// the guard of the resolvers is tested in schema.test.ts; here only that every resolver gets it
+const guard = vi.hoisted(() => ({ resolvers: 0 }));
+vi.mock("../src/schema", () => ({
+  ensureSchema: mocks.ensureSchema,
+  guardedResolver: <T>(resolver: T): T => {
+    guard.resolvers++;
+    return resolver;
+  },
 }));
 vi.mock("../src/candidates", () => ({ findCandidates: mocks.findCandidates }));
 vi.mock("../src/search", () => ({
@@ -488,10 +493,47 @@ describe("triggers and consumers", () => {
     expect(mocks.indexBatch).toHaveBeenCalledOnce();
   });
 
-  it("applies the schema migrations", async () => {
-    mocks.applySchemaMigrations.mockResolvedValue({ ok: true });
+  it("makes sure the schema is applied on install, upgrade and every hour", async () => {
     await handlerMigration();
-    expect(mocks.applySchemaMigrations).toHaveBeenCalledOnce();
+    expect(mocks.ensureSchema).toHaveBeenCalledOnce();
+  });
+
+  it("fails the migration trigger when the schema cannot be applied", async () => {
+    mocks.ensureSchema.mockRejectedValue(new Error("migration failed"));
+    await expect(handlerMigration()).rejects.toThrow("migration failed");
+  });
+});
+
+describe("the schema is checked before the database is used", () => {
+  it("guards the three resolvers of the panel, the search page and the admin page", () => {
+    expect(guard.resolvers).toBe(3);
+  });
+
+  it("checks it before indexing an issue, a scan page and a batch", async () => {
+    mocks.indexIssue.mockResolvedValue(0);
+    await handlerIndexQueue({ body: { issueKey: "KEY-1" } });
+    await handlerDiscover({ body: {} });
+    await handlerIndexBatch();
+    expect(mocks.ensureSchema).toHaveBeenCalledTimes(3);
+  });
+
+  it("does not index while the schema is not ready", async () => {
+    mocks.ensureSchema.mockRejectedValue(new Error("not ready"));
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    mocks.describeError.mockReturnValue({ details: "not ready" });
+    await expect(handlerIndexQueue({ body: { issueKey: "KEY-1" } })).rejects.toThrow("not ready");
+    await expect(handlerDiscover({ body: {} })).rejects.toThrow("not ready");
+    await expect(handlerIndexBatch()).rejects.toThrow("not ready");
+    expect(mocks.indexIssue).not.toHaveBeenCalled();
+    expect(mocks.discover).not.toHaveBeenCalled();
+    expect(mocks.indexBatch).not.toHaveBeenCalled();
+  });
+
+  it("does not wait for the schema to put an issue or a scan on a queue", async () => {
+    mocks.ensureSchema.mockRejectedValue(new Error("not ready"));
+    await handlerIssueEvent({ issue: { key: "KEY-1" } });
+    await handlerSchedule();
+    expect(mocks.ensureSchema).not.toHaveBeenCalled();
   });
 });
 

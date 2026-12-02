@@ -3,6 +3,7 @@
 
 import { fetchBaseUrl, fetchIssueSummary } from "./jira";
 import { describeError } from "./progress";
+import { schemaReady } from "./schema";
 import { searchByText } from "./search";
 import { findSimilarMatches } from "./similar";
 
@@ -25,6 +26,9 @@ const linkOf = (baseUrl: string, issueKey: string) => `${baseUrl}/browse/${issue
 
 async function guarded<T>(name: string, run: () => Promise<T>): Promise<T | Failure> {
   try {
+    if (!(await schemaReady())) {
+      return { error: "The app is still being installed, try again in a minute" };
+    }
     return await run();
   } catch (e) {
     console.error(`The action ${name} failed: ${describeError(e).details}`);

@@ -7,6 +7,7 @@ import SectionMessage from "@atlaskit/section-message";
 import Spinner from "@atlaskit/spinner";
 import { token } from "@atlaskit/tokens";
 import { Box, Inline, Stack } from "@atlaskit/primitives/compiled";
+import { useInstalling } from "./api";
 
 export type Tone = "information" | "success" | "warning" | "error" | "discovery";
 
@@ -33,6 +34,15 @@ export const Note = ({
       {children}
     </SectionMessage>
   );
+
+/** Shown while the app is being installed: its database is made ready, and the page asks again by itself. */
+export const InstallingNote = () =>
+  useInstalling() ? (
+    <Note loading tone="discovery" title="The app is being installed">
+      The first start after the installation takes a minute. This page keeps trying and shows the
+      result when the app is ready.
+    </Note>
+  ) : null;
 
 /** A bordered result card; `good` is a confident match. */
 export const ResultBox = ({

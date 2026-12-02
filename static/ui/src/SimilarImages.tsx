@@ -5,7 +5,7 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import Button from "@atlaskit/button/new";
 import Lozenge from "@atlaskit/lozenge";
 import { Inline, Stack } from "@atlaskit/primitives/compiled";
-import { Muted, Note, ResultBox } from "./ui";
+import { InstallingNote, Muted, Note, ResultBox } from "./ui";
 import { router, view } from "@forge/bridge";
 import { AskRovo } from "./AskRovo";
 import { call } from "./api";
@@ -126,7 +126,12 @@ export const SimilarImages = () => {
     );
   }
   if (!result) {
-    return <Note loading title="Looking for similar documents…" />;
+    return (
+      <Stack space="space.100">
+        <InstallingNote />
+        <Note loading title="Looking for similar documents…" />
+      </Stack>
+    );
   }
   if (result.imageCount === 0) return null;
 

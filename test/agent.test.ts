@@ -5,10 +5,12 @@ const mocks = vi.hoisted(() => ({
   searchByText: vi.fn(),
   fetchIssueSummary: vi.fn(),
   fetchBaseUrl: vi.fn(),
+  schemaReady: vi.fn(),
 }));
 
 vi.mock("../src/similar", () => ({ findSimilarMatches: mocks.findSimilarMatches }));
 vi.mock("../src/search", () => ({ searchByText: mocks.searchByText }));
+vi.mock("../src/schema", () => ({ schemaReady: mocks.schemaReady }));
 vi.mock("../src/jira", () => ({
   fetchIssueSummary: mocks.fetchIssueSummary,
   fetchBaseUrl: mocks.fetchBaseUrl,
@@ -42,6 +44,7 @@ const hit = (issueKey: string, over: Record<string, unknown> = {}) => ({
 
 beforeEach(() => {
   for (const mock of Object.values(mocks)) mock.mockReset();
+  mocks.schemaReady.mockResolvedValue(true);
   mocks.fetchBaseUrl.mockResolvedValue("https://site.atlassian.net");
   mocks.fetchIssueSummary.mockResolvedValue({ summary: "S", status: "Open" });
   vi.spyOn(console, "error").mockImplementation(() => undefined);
@@ -216,5 +219,16 @@ describe("the search-issues-by-text action", () => {
     expect(await searchIssuesByTextAction({ query: "x" })).toEqual({
       error: "The search failed, try again later",
     });
+  });
+});
+
+describe("while the app is still being installed", () => {
+  it("tells the agent to try again, without touching the index", async () => {
+    mocks.schemaReady.mockResolvedValue(false);
+    const message = { error: "The app is still being installed, try again in a minute" };
+    expect(await findSimilarIssuesAction({ issueKey: "KEY-1" })).toEqual(message);
+    expect(await searchIssuesByTextAction({ query: "invoice" })).toEqual(message);
+    expect(mocks.findSimilarMatches).not.toHaveBeenCalled();
+    expect(mocks.searchByText).not.toHaveBeenCalled();
   });
 });

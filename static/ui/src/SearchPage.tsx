@@ -11,7 +11,7 @@ import { call } from "./api";
 import Heading from "@atlaskit/heading";
 import { token } from "@atlaskit/tokens";
 import { AskRovo } from "./AskRovo";
-import { Muted, Note, ResultBox } from "./ui";
+import { InstallingNote, Muted, Note, ResultBox } from "./ui";
 
 interface SearchResult {
   attachmentId: string;
@@ -250,6 +250,7 @@ export const SearchPage = () => {
             )}
           </Box>
         </div>
+        <InstallingNote />
         {busy && (
           <Note loading title="Searching documents, screenshots and issues…">
             The first search after a pause can take a few seconds.
