@@ -8,3 +8,9 @@ fi
 # 2. lint and unused code
 npm run lint
 npm run knip
+
+# 3. diagrams: when a source changed, render the images again and stage them
+if git diff --cached --name-only | grep -qE '^docs/(uml/.*\.puml|architecture\.dot)$'; then
+  scripts/render-diagrams.sh
+  git add docs/uml/*.svg docs/uml/*.png docs/architecture.svg docs/architecture.png
+fi
