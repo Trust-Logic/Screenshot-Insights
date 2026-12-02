@@ -9,7 +9,7 @@ import { Inline, Stack } from "@atlaskit/primitives/compiled";
 import { AskRovo } from "./AskRovo";
 import { call } from "./api";
 import { IndexProgress } from "./IndexProgress";
-import { Muted, Note } from "./ui";
+import { InstallingNote, Muted, Note } from "./ui";
 
 interface Settings {
   windowMonths: number;
@@ -50,7 +50,14 @@ export const AdminPage = () => {
     }
   };
 
-  if (!settings && !error) return <Note loading title="Loading settings…" />;
+  if (!settings && !error) {
+    return (
+      <Stack space="space.100">
+        <InstallingNote />
+        <Note loading title="Loading settings…" />
+      </Stack>
+    );
+  }
 
   return (
     <Stack space="space.200">

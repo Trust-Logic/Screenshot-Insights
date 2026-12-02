@@ -4,9 +4,8 @@
 import Resolver, { Request } from "@forge/resolver";
 import api, { route } from "@forge/api";
 import { Queue } from "@forge/events";
-import { applySchemaMigrations } from "forge-sql-orm";
 import { eq, sql } from "drizzle-orm";
-import migration from "./migration";
+import { ensureSchema, guardedResolver } from "./schema";
 import { forgeSQL } from "./db";
 import { findCandidates } from "./candidates";
 import { imageIndex } from "./entities";
@@ -30,7 +29,7 @@ import { compareIndexed, cosine } from "./textDiff";
 // Several Forge functions share this bundle so that their memory stays separate:
 //  - `handler` (resolver): SQL reads, never loads the AI models;
 //  - `handlerIssueEvent` queues an issue, `handlerIndexQueue` does OCR + embeddings and writes the index.
-const resolver = new Resolver();
+const resolver = guardedResolver(new Resolver());
 
 const INDEX_QUEUE = "index-queue";
 
@@ -71,7 +70,7 @@ export const handler = resolver.getDefinitions();
 // that must not share memory with the issue panel resolver.
 const MAX_QUERY_CHARS = 200;
 const MAX_QUERY_IMAGE_BYTES = 6 * 1024 * 1024;
-const searchResolver = new Resolver();
+const searchResolver = guardedResolver(new Resolver());
 
 searchResolver.define("searchText", async (req: Request<{ query: string }>) =>
   searchByText(String(req.payload.query ?? "").slice(0, MAX_QUERY_CHARS)),
@@ -93,7 +92,7 @@ export const handlerAgentSimilar = findSimilarIssuesAction;
 export const handlerAgentSearch = searchIssuesByTextAction;
 
 // Admin / configure page (jira:adminPage): its own function, it only touches the settings table.
-const adminResolver = new Resolver();
+const adminResolver = guardedResolver(new Resolver());
 
 async function requireJiraAdmin(): Promise<void> {
   const response = await api
@@ -159,6 +158,7 @@ export const handlerIndexQueue = async (event: { body: { issueKey?: string } }):
   const { issueKey } = event.body;
   if (issueKey) {
     try {
+      await ensureSchema();
       const indexed = await indexIssue(issueKey);
       console.log(`Indexed ${indexed} new image(s) of ${issueKey}`);
       // new images changed the index: tell the admin page (nothing to tell for an issue
@@ -175,10 +175,15 @@ export const handlerIndexQueue = async (event: { body: { issueKey?: string } }):
 // Hourly scheduled trigger -> discover queue -> index-batch queue (see src/sync.ts).
 export const handlerSchedule = async (): Promise<void> => startDiscovery();
 
-export const handlerDiscover = async (event: { body: { pageToken?: string } }): Promise<void> =>
-  discover(event.body?.pageToken);
+export const handlerDiscover = async (event: { body: { pageToken?: string } }): Promise<void> => {
+  await ensureSchema();
+  await discover(event.body?.pageToken);
+};
 
-export const handlerIndexBatch = async (): Promise<void> => indexBatch();
+export const handlerIndexBatch = async (): Promise<void> => {
+  await ensureSchema();
+  await indexBatch();
+};
 
 // --- development helper: run the indexing for one issue synchronously and see the result/error.
 // The URL has no authentication, so it only indexes (idempotent) and returns counts and errors.
@@ -249,7 +254,8 @@ export const handlerDebugIndex = async (event: { queryParameters?: Record<string
   }
   if (event.queryParameters?.migrate?.[0] === "1") {
     try {
-      return json(200, { migrated: await applySchemaMigrations(migration) });
+      await ensureSchema();
+      return json(200, { migrated: true });
     } catch (e) {
       return json(500, { error: e instanceof Error ? e.message : String(e) });
     }
@@ -285,4 +291,5 @@ export const handlerDebugIndex = async (event: { queryParameters?: Record<string
   }
 };
 
-export const handlerMigration = async () => applySchemaMigrations(migration);
+// On install and upgrade, and every hour: applies the migrations unless KVS says they are applied.
+export const handlerMigration = async (): Promise<void> => ensureSchema();

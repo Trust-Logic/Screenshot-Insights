@@ -1,7 +1,7 @@
 import React from "react";
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const bridge = vi.hoisted(() => ({
   invoke: vi.fn(),
@@ -120,5 +120,34 @@ describe("AdminPage", () => {
     expect(await screen.findByText("Something went wrong")).toBeInTheDocument();
     expect(screen.getByText("boom")).toBeInTheDocument();
     expect(screen.queryByLabelText("3 months")).not.toBeInTheDocument();
+  });
+});
+
+describe("AdminPage while the app is being installed", () => {
+  afterEach(() => vi.useRealTimers());
+
+  it("shows the note with a spinner, and the settings when the app is ready", async () => {
+    vi.useFakeTimers();
+    let first = true;
+    bridge.invoke.mockImplementation(async (name: string) => {
+      if (name === "getSettings") {
+        if (first) {
+          first = false;
+          return { installing: true };
+        }
+        return { windowMonths: 3, windowOptions: [3, 6, 9] };
+      }
+      return undefined;
+    });
+    render(<AdminPage />);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10);
+    });
+    expect(screen.getByText("The app is being installed")).toBeInTheDocument();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(4000);
+    });
+    expect(screen.getByLabelText("3 months")).toBeChecked();
+    expect(screen.queryByText("The app is being installed")).not.toBeInTheDocument();
   });
 });

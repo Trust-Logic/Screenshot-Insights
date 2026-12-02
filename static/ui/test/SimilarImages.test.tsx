@@ -368,3 +368,28 @@ describe("SimilarImages: Ask Rovo", () => {
     expect(container).toBeEmptyDOMElement();
   });
 });
+
+describe("SimilarImages: while the app is being installed", () => {
+  it("shows a spinner with the note, asks again, and then shows the matches", async () => {
+    vi.useFakeTimers();
+    let first = true;
+    similar = () => {
+      if (first) {
+        first = false;
+        return { installing: true };
+      }
+      return result();
+    };
+    render(<SimilarImages />);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10);
+    });
+    expect(screen.getByText("The app is being installed")).toBeInTheDocument();
+    expect(screen.getByText("Looking for similar documents…")).toBeInTheDocument();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(4000);
+    });
+    expect(screen.getByText(/Same page in KEY-2/)).toBeInTheDocument();
+    expect(screen.queryByText("The app is being installed")).not.toBeInTheDocument();
+  });
+});
