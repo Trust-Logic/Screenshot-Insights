@@ -313,32 +313,22 @@ describe("SearchPage: search by a screenshot", () => {
 
 describe("SearchPage: Ask Rovo", () => {
   const input = () => screen.getByPlaceholderText(/total amount due/);
+  const opened = {
+    type: "forge",
+    agentKey: "screenshot-insights-agent",
+    agentName: "Similar Issue Finder",
+  };
 
-  it("asks the agent about the searched words, not about what is typed later", async () => {
+  it("opens the chat with an empty prompt, also after a search", async () => {
     bridge.rovo.isEnabled.mockResolvedValue(true);
     const user = userEvent.setup();
     render(<SearchPage />);
-    await user.type(input(), "  invalid JQL  ");
-    await user.click(screen.getByRole("button", { name: "Search" }));
-    await screen.findByText("KEY-1 · Dashboard fails to load");
-    await user.type(input(), " more");
     await user.click(await screen.findByRole("button", { name: "Ask Rovo" }));
-    expect(bridge.rovo.open).toHaveBeenCalledWith({
-      type: "forge",
-      agentKey: "screenshot-insights-agent",
-      agentName: "Similar Issue Finder",
-      prompt: 'Which issues have a document or screenshot with the words "invalid JQL"?',
-    });
-  });
-
-  it("is also there when nothing was found", async () => {
-    bridge.rovo.isEnabled.mockResolvedValue(true);
-    response = () => ({ results: [] });
-    const user = userEvent.setup();
-    render(<SearchPage />);
-    await user.type(input(), "nothing{Enter}");
-    await screen.findByText("Nothing found");
-    expect(await screen.findByRole("button", { name: "Ask Rovo" })).toBeInTheDocument();
+    expect(bridge.rovo.open).toHaveBeenLastCalledWith(opened);
+    await user.type(input(), "invalid JQL{Enter}");
+    await screen.findByText("KEY-1 · Dashboard fails to load");
+    await user.click(screen.getByRole("button", { name: "Ask Rovo" }));
+    expect(bridge.rovo.open).toHaveBeenLastCalledWith(opened);
   });
 
   it("is not there when Rovo is not enabled", async () => {
@@ -347,27 +337,5 @@ describe("SearchPage: Ask Rovo", () => {
     await user.type(input(), "dashboard{Enter}");
     await screen.findByText("KEY-1 · Dashboard fails to load");
     expect(screen.queryByRole("button", { name: "Ask Rovo" })).not.toBeInTheDocument();
-  });
-
-  it("is there before any search, with a general question", async () => {
-    bridge.rovo.isEnabled.mockResolvedValue(true);
-    const user = userEvent.setup();
-    render(<SearchPage />);
-    await user.click(await screen.findByRole("button", { name: "Ask Rovo" }));
-    expect(bridge.rovo.open).toHaveBeenCalledWith(
-      expect.objectContaining({ prompt: "Have we seen this document or error before?" }),
-    );
-  });
-
-  it("asks the general question after a search by screenshot", async () => {
-    bridge.rovo.isEnabled.mockResolvedValue(true);
-    const user = userEvent.setup();
-    render(<SearchPage />);
-    await user.upload(fileInput(), image());
-    await screen.findByText("KEY-1 · Dashboard fails to load");
-    await user.click(await screen.findByRole("button", { name: "Ask Rovo" }));
-    expect(bridge.rovo.open).toHaveBeenCalledWith(
-      expect.objectContaining({ prompt: "Have we seen this document or error before?" }),
-    );
   });
 });

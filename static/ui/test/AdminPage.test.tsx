@@ -3,7 +3,10 @@ import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const bridge = vi.hoisted(() => ({ invoke: vi.fn() }));
+const bridge = vi.hoisted(() => ({
+  invoke: vi.fn(),
+  rovo: { isEnabled: vi.fn(), open: vi.fn() },
+}));
 vi.mock("@forge/bridge", () => bridge);
 vi.mock("../src/IndexProgress", () => ({ IndexProgress: () => <div>progress panel</div> }));
 
@@ -12,6 +15,8 @@ import { AdminPage } from "../src/AdminPage";
 let saved: number;
 beforeEach(() => {
   saved = 3;
+  bridge.rovo.isEnabled.mockReset().mockResolvedValue(false);
+  bridge.rovo.open.mockReset().mockResolvedValue(undefined);
   bridge.invoke
     .mockReset()
     .mockImplementation(async (name: string, payload?: { windowMonths: number }) => {
@@ -24,6 +29,23 @@ beforeEach(() => {
 const save = () => screen.getByRole("button", { name: "Save" });
 
 describe("AdminPage", () => {
+  it("opens Rovo with an empty prompt when Rovo is enabled", async () => {
+    bridge.rovo.isEnabled.mockResolvedValue(true);
+    render(<AdminPage />);
+    await userEvent.click(await screen.findByRole("button", { name: "Ask Rovo" }));
+    expect(bridge.rovo.open).toHaveBeenCalledWith({
+      type: "forge",
+      agentKey: "screenshot-insights-agent",
+      agentName: "Similar Issue Finder",
+    });
+  });
+
+  it("has no Ask Rovo button when Rovo is not enabled", async () => {
+    render(<AdminPage />);
+    await screen.findByLabelText("3 months");
+    expect(screen.queryByRole("button", { name: "Ask Rovo" })).not.toBeInTheDocument();
+  });
+
   it("shows the look-back choices with the current one selected", async () => {
     render(<AdminPage />);
     expect(await screen.findByLabelText("3 months")).toBeChecked();

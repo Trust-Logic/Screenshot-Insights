@@ -102,7 +102,7 @@ rovo:mcp    ──────────────────────�
 
 Both only read (`actionVerb: GET`). Every issue is loaded as the user who asks, so issues the user cannot see never appear, and a failure comes back as a short message with no details (they are in the log). The text search embeds the query, so it runs in its own function, apart from the one that only reads the index.
 
-**Agent** (`rovo:agent`, key `screenshot-insights-agent`). Answers in the Rovo chat. Its prompt only sets the role and tone; it lists the two actions, the two skills and some conversation starters. An **Ask Rovo** button (`static/ui/src/AskRovo.tsx`) in the issue panel and under the results of a text search opens the chat with this agent and a ready question (`rovo.open` of `@forge/bridge`). It is shown only when Rovo is enabled for the site (`rovo.isEnabled`) and the page can open the chat.
+**Agent** (`rovo:agent`, key `screenshot-insights-agent`). Answers in the Rovo chat. Its prompt only sets the role and tone; it lists the two actions, the two skills and some conversation starters. An **Ask Rovo** button (`static/ui/src/AskRovo.tsx`) at the top of the issue panel, the search page and the admin page opens the chat with this agent (`rovo.open` of `@forge/bridge`): in the issue panel with a ready question about the issue, on the search and admin pages with an empty prompt. It is shown only when Rovo is enabled for the site (`rovo.isEnabled`) and the page can open the chat.
 
 **Skills** (`rovo:skill`, in preview). A skill is a directory with a `SKILL.md` (a short frontmatter with `name` and `description`, then instructions). The agent chooses a skill by its description, so there is nothing to call by name. Skills add no scopes.
 

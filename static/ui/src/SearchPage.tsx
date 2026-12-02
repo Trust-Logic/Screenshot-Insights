@@ -119,7 +119,6 @@ export const SearchPage = () => {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   const [response, setResponse] = useState<SearchResponse>();
-  const [searched, setSearched] = useState("");
   const [mode, setMode] = useState<"text" | "image">();
   const [preview, setPreview] = useState<string>();
   const fileInput = useRef<HTMLInputElement>(null);
@@ -150,7 +149,6 @@ export const SearchPage = () => {
     const text = query.trim();
     if (!text) return;
     setPreview(undefined);
-    setSearched(text);
     void run("text", () => call<SearchResponse>("searchText", { query: text }));
   };
 
@@ -176,12 +174,6 @@ export const SearchPage = () => {
     return () => window.removeEventListener("paste", onPaste);
   });
 
-  // the question follows the last search by words (not what is typed after it), else a general one
-  const rovoPrompt = () =>
-    mode === "text" && searched
-      ? `Which issues have a document or screenshot with the words "${searched}"?`
-      : "Have we seen this document or error before?";
-
   const words = mode === "text" ? query.toLowerCase().split(/\s+/).filter(Boolean) : [];
 
   return (
@@ -190,7 +182,7 @@ export const SearchPage = () => {
         <Stack space="space.050">
           <Inline spread="space-between" alignBlock="center">
             <Heading size="large">Similar Issue Finder</Heading>
-            <AskRovo getPrompt={rovoPrompt} />
+            <AskRovo />
           </Inline>
           <Muted>
             Search the text of documents and screenshots (read with OCR) and of issues: by words and

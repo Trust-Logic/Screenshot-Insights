@@ -5,7 +5,8 @@ import React, { useEffect, useState } from "react";
 import Button from "@atlaskit/button/new";
 import Heading from "@atlaskit/heading";
 import { RadioGroup } from "@atlaskit/radio";
-import { Stack } from "@atlaskit/primitives/compiled";
+import { Inline, Stack } from "@atlaskit/primitives/compiled";
+import { AskRovo } from "./AskRovo";
 import { call } from "./api";
 import { IndexProgress } from "./IndexProgress";
 import { Muted, Note } from "./ui";
@@ -53,7 +54,10 @@ export const AdminPage = () => {
 
   return (
     <Stack space="space.200">
-      <Heading size="large">Similar Issue Finder</Heading>
+      <Inline spread="space-between" alignBlock="center">
+        <Heading size="large">Similar Issue Finder</Heading>
+        <AskRovo />
+      </Inline>
       <IndexProgress />
       <Stack space="space.100">
         <Heading size="small" id="window-label">

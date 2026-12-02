@@ -25,8 +25,8 @@ no document, screenshot or text is sent to an outside service, and no external A
 - **Global page "Similar Issue Finder Search".** Search by words, or by pasting or dropping
   another scan or screenshot (Ctrl+V works anywhere on the page).
 - **This agent.** Ask it for issues similar to an issue, or for issues whose documents and screenshots
-  contain some words. The button **Ask Rovo** in the panel and on the search page opens it with a
-  ready question.
+  contain some words. The button **Ask Rovo** at the top of the panel, the search page and the admin page opens
+  it (in the panel with a ready question, elsewhere empty).
 
 ## How to read a result
 
