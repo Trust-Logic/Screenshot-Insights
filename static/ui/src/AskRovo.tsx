@@ -10,13 +10,13 @@ import { Muted } from "./ui";
 const AGENT = {
   type: "forge",
   agentKey: "screenshot-insights-agent",
-  agentName: "Screenshot Insights",
+  agentName: "Similar Issue Finder",
 } as const;
 
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 /**
- * "Ask Rovo": opens the Rovo chat with the Screenshot Insights agent and a question. It is only
+ * "Ask Rovo": opens the Rovo chat with the Similar Issue Finder agent and a question. It is only
  * shown when Rovo is enabled for the site (and where the page can open the chat at all).
  */
 export const AskRovo = ({ getPrompt }: { getPrompt: () => string | Promise<string> }) => {

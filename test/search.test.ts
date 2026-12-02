@@ -8,6 +8,8 @@ const mocks = vi.hoisted(() => ({
   nearestChunks: vi.fn(),
   nearestImages: vi.fn(),
   fetchIssueSummary: vi.fn(),
+  searchIssuesByText: vi.fn(),
+  fetchIssuesByKeys: vi.fn(),
 }));
 vi.mock("../src/db", async () => ({ forgeSQL: (await import("./helpers/db")).forgeSQL }));
 vi.mock("../src/ai", () => ({
@@ -18,7 +20,11 @@ vi.mock("../src/vectorSearch", () => ({
   nearestChunks: mocks.nearestChunks,
   nearestImages: mocks.nearestImages,
 }));
-vi.mock("../src/jira", () => ({ fetchIssueSummary: mocks.fetchIssueSummary }));
+vi.mock("../src/jira", () => ({
+  fetchIssueSummary: mocks.fetchIssueSummary,
+  searchIssuesByText: mocks.searchIssuesByText,
+  fetchIssuesByKeys: mocks.fetchIssuesByKeys,
+}));
 vi.mock("../src/settings", () => ({
   getWindowCutoff: async () => new Date("2026-08-30T00:00:00Z"),
 }));
@@ -40,6 +46,8 @@ beforeEach(() => {
   mocks.nearestChunks.mockReset().mockResolvedValue([]);
   mocks.nearestImages.mockReset().mockResolvedValue([]);
   mocks.fetchIssueSummary.mockReset().mockResolvedValue(info);
+  mocks.searchIssuesByText.mockReset().mockResolvedValue([]);
+  mocks.fetchIssuesByKeys.mockReset().mockResolvedValue([]);
   setDbResults();
 });
 
@@ -126,6 +134,79 @@ describe("searchByText", () => {
     );
     const { results } = await searchByText("checkout");
     expect(results).toHaveLength(20);
+  });
+
+  describe("Jira (two JQL requests as the user)", () => {
+    const hit = (key: string) => ({ key, summary: `${key} from Jira`, status: "Done" });
+
+    it("asks for the words, and for the keys of the found screenshots, at once", async () => {
+      setDbResults([{ attachmentId: "a" }, { attachmentId: "b" }], [stored("a"), stored("b")]);
+      await searchByText("checkout error");
+      expect(mocks.searchIssuesByText).toHaveBeenCalledWith(["checkout", "error"]);
+      expect(mocks.fetchIssuesByKeys).toHaveBeenCalledWith(["KEY-a", "KEY-b"]);
+    });
+
+    it("takes the data of the screenshot issues from Jira, without one request per issue", async () => {
+      mocks.fetchIssuesByKeys.mockResolvedValue([hit("KEY-a")]);
+      setDbResults([{ attachmentId: "a" }], [stored("a")]);
+      const { results } = await searchByText("checkout");
+      expect(results[0]).toMatchObject({ issueKey: "KEY-a", summary: "KEY-a from Jira" });
+      expect(mocks.fetchIssueSummary).not.toHaveBeenCalled();
+    });
+
+    it("asks for an issue one by one when Jira did not return it", async () => {
+      mocks.fetchIssuesByKeys.mockResolvedValue([hit("KEY-a")]);
+      setDbResults([{ attachmentId: "a" }, { attachmentId: "b" }], [stored("a"), stored("b")]);
+      const { results } = await searchByText("checkout");
+      expect(mocks.fetchIssueSummary).toHaveBeenCalledTimes(1);
+      expect(mocks.fetchIssueSummary).toHaveBeenCalledWith("KEY-b");
+      expect(results.map((r) => r.summary)).toEqual(["KEY-a from Jira", "Checkout fails"]);
+    });
+
+    it("puts first what Jira found by text, then Jira only, then the screenshot only", async () => {
+      mocks.searchIssuesByText.mockResolvedValue([hit("KEY-9"), hit("KEY-b")]);
+      mocks.nearestImages.mockResolvedValue([
+        { attachmentId: "a", distance: 0.1 },
+        { attachmentId: "b", distance: 0.3 },
+      ]);
+      setDbResults([], [stored("a"), stored("b")]);
+      const { results } = await searchByText("checkout");
+      expect(results.map((r) => [r.issueKey, r.issueTextMatch])).toEqual([
+        ["KEY-b", true],
+        ["KEY-9", true],
+        ["KEY-a", false],
+      ]);
+      expect(results[1]).toMatchObject({
+        attachmentId: "",
+        filename: "",
+        summary: "KEY-9 from Jira",
+        status: "Done",
+        textMatch: false,
+        similarity: null,
+        snippet: "",
+      });
+    });
+
+    it("finds issues by text when no screenshot matches", async () => {
+      mocks.searchIssuesByText.mockResolvedValue([hit("KEY-9")]);
+      const { results } = await searchByText("checkout");
+      expect(mocks.fetchIssuesByKeys).toHaveBeenCalledWith([]);
+      expect(results.map((r) => r.issueKey)).toEqual(["KEY-9"]);
+    });
+
+    it("still returns the screenshot results when Jira fails", async () => {
+      mocks.searchIssuesByText.mockRejectedValue(new Error("400"));
+      mocks.fetchIssuesByKeys.mockRejectedValue(new Error("400"));
+      setDbResults([{ attachmentId: "a" }], [stored("a")]);
+      const { results } = await searchByText("checkout");
+      expect(results.map((r) => [r.attachmentId, r.summary])).toEqual([["a", "Checkout fails"]]);
+    });
+
+    it("does not show a screenshot of an issue Jira left out and the user cannot open", async () => {
+      mocks.fetchIssueSummary.mockResolvedValue(null);
+      setDbResults([{ attachmentId: "a" }], [stored("a")]);
+      expect((await searchByText("checkout")).results).toEqual([]);
+    });
   });
 
   it("searches with at most eight distinct words", async () => {

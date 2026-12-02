@@ -41,6 +41,10 @@ jobs:
       - name: Install Custom UI dependencies
         run: npm --prefix static/ui ci
 
+      # the document tests build the real OCR sidecar for the runner from these
+      - name: Install AI sidecar dependencies
+        run: npm --prefix ai-lib ci
+
       - name: Format check (oxfmt)
         run: npm run format:check
 
@@ -64,9 +68,7 @@ jobs:
 
       # arm64 ONNX runtime binary + Tesseract worker, shipped through extraFiles
       - name: Build AI sidecar
-        run: |
-          npm --prefix ai-lib ci
-          npm --prefix ai-lib run build:arm64
+        run: npm --prefix ai-lib run build:arm64
 
       - name: Build Custom UI
         run: npm --prefix static/ui run build

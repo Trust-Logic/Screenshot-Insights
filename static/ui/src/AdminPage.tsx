@@ -53,15 +53,15 @@ export const AdminPage = () => {
 
   return (
     <Stack space="space.200">
-      <Heading size="large">Screenshot Insights</Heading>
+      <Heading size="large">Similar Issue Finder</Heading>
       <IndexProgress />
       <Stack space="space.100">
         <Heading size="small" id="window-label">
           Look back
         </Heading>
         <Muted>
-          Only screenshots attached within this period are indexed and matched. The change applies
-          to screenshots indexed from now on.
+          Only documents and screenshots attached within this period are indexed and matched. The
+          change applies to images indexed from now on.
         </Muted>
         {settings && (
           <RadioGroup

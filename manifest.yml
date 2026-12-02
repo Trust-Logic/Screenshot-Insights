@@ -4,44 +4,45 @@ modules:
       resource: main
       resolver:
         function: resolver
-      title: Screenshot Insights
+      title: Similar Issue Finder
       icon: resource:main;icon-144.png
   jira:globalPage:
     - key: screenshot-search-page
       resource: main
       resolver:
         function: searchResolver
-      title: Screenshot Insights Search
+      title: Similar Issue Finder Search
       icon: resource:main;icon-144.png
   jira:adminPage:
     - key: screenshot-insights-admin-conf
       resource: main
       resolver:
         function: adminResolver
-      title: Screenshot Insights
+      title: Similar Issue Finder
       icon: resource:main;icon-144.png
       useAsConfig: true
     - key: screenshot-insights-admin
       resource: main
       resolver:
         function: adminResolver
-      title: Screenshot Insights
+      title: Similar Issue Finder
       icon: resource:main;icon-144.png
   rovo:agent:
     - key: screenshot-insights-agent
-      name: Screenshot Insights
-      description: Finds Jira issues that have screenshots like the ones you describe or like the ones of another issue.
+      name: Similar Issue Finder
+      description: Finds Jira issues that have a document or a screenshot like the one you describe or like the ones of another issue.
       prompt: |
-        You help people find Jira issues by what is on their screenshots: duplicates, regressions and
+        You help people find Jira issues by what is written in the documents and screenshots
+        attached to them (scans and photos of documents, error screens): similar issues, repeats and
         earlier reports of the same problem. Be brief and factual. Follow the skill
         find-duplicate-screenshots for which action to use and how to answer, and use only what the
         actions return. For questions about the app itself (what it does, how to use it, why a
-        screenshot is missing) follow the skill screenshot-insights-help.
+        document is missing) follow the skill screenshot-insights-help.
       conversationStarters:
         - Find issues similar to this one
-        - Have we seen this error on a screenshot before?
-        - Which issues have a screenshot with the text "502 Bad Gateway"?
-        - How does Screenshot Insights work?
+        - Have we seen this document or error before?
+        - Which issues have a document with the words "total amount due"?
+        - How does Similar Issue Finder work?
       actions:
         - find-similar-issues
         - search-issues-by-text
@@ -52,7 +53,7 @@ modules:
   # administrator can let other MCP clients use them (Atlassian Administration > Connected apps).
   rovo:mcp:
     - key: screenshot-insights-mcp
-      name: Screenshot Insights
+      name: Similar Issue Finder
       tools:
         - find-similar-issues
         - search-issues-by-text
@@ -72,24 +73,24 @@ modules:
       name: Find similar issues
       function: agentFindSimilar
       actionVerb: GET
-      description: Finds issues whose screenshots look like the screenshots of the given issue (same screen, same error text).
+      description: Finds issues whose documents or screenshots look like the images of the given issue (same page or screen, same text or error message).
       inputs:
         issueKey:
           title: Issue key
           type: string
           required: true
-          description: The key of the issue whose screenshots are compared, for example PROJ-123.
+          description: The key of the issue whose documents and screenshots are compared, for example PROJ-123.
     - key: search-issues-by-text
-      name: Search issues by screenshot text
+      name: Search issues by document text
       function: agentSearch
       actionVerb: GET
-      description: Finds issues that have a screenshot containing the given words, for example an error message or a screen title.
+      description: Finds issues that have a document or a screenshot containing the given words, for example a name, an amount, an error message or a title, or that have them in the summary or description.
       inputs:
         query:
           title: Words to look for
           type: string
           required: true
-          description: The words that can be seen on the screenshot, for example "502 Bad Gateway".
+          description: The words that can be read on the document or screenshot, for example "total amount due" or "502 Bad Gateway".
   trigger:
     - key: index-images-on-issue-event
       function: onIssueEvent
@@ -189,10 +190,10 @@ app:
   # required for an app with a rovo:mcp module (tag up to 8 characters, description up to 100,
   # keywords up to 50 characters in all)
   rovo:
-    tag: shotins
-    description: Finds Jira issues by what is on their screenshots (OCR and vector search)
+    tag: simfind
+    description: Finds Jira issues by what is written in their document scans and screenshots (OCR, vector search)
     keywords:
-      - screenshots
+      - documents
       - similar-issues
       - ocr
   runtime:

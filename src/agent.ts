@@ -7,7 +7,7 @@ import { searchByText } from "./search";
 import { findSimilarMatches } from "./similar";
 
 /**
- * Rovo actions of the Screenshot Insights agent. They return text and links only (a Rovo answer
+ * Rovo actions of the Similar Issue Finder agent. They return text and links only (a Rovo answer
  * is text), and every issue in an answer was loaded as the user who asked, so issues the user
  * cannot see never appear. Failures come back as `{ error }` for the agent to explain.
  */
@@ -32,7 +32,7 @@ async function guarded<T>(name: string, run: () => Promise<T>): Promise<T | Fail
   }
 }
 
-/** Issues with a screenshot like the ones of this issue. */
+/** Issues with a document or screenshot like the ones of this issue. */
 export const findSimilarIssuesAction = (payload: { issueKey?: string }) =>
   guarded("find-similar-issues", async () => {
     const issueKey = String(payload?.issueKey ?? "")
@@ -62,13 +62,13 @@ export const findSimilarIssuesAction = (payload: { issueKey?: string }) =>
     };
   });
 
-/** Issues whose screenshots contain the words (or the meaning) of the query. */
+/** Issues whose documents or screenshots contain the words (or the meaning) of the query. */
 export const searchIssuesByTextAction = (payload: { query?: string }) =>
   guarded("search-issues-by-text", async () => {
     const query = String(payload?.query ?? "")
       .trim()
       .slice(0, MAX_QUERY_CHARS);
-    if (!query) return { error: "Give the words to look for in the screenshots" };
+    if (!query) return { error: "Give the words to look for in the documents and screenshots" };
     const [{ results }, baseUrl] = await Promise.all([searchByText(query), fetchBaseUrl()]);
     // the best screenshot per issue, in the order of the search
     const seen = new Set<string>();
@@ -81,8 +81,9 @@ export const searchIssuesByTextAction = (payload: { query?: string }) =>
         summary: r.summary,
         status: r.status,
         link: linkOf(baseUrl, r.issueKey),
-        screenshot: r.filename,
+        screenshot: r.filename || null,
         textFound: r.textMatch,
+        foundInIssueText: r.issueTextMatch,
         similarityPercent: percent(r.similarity),
         textOnScreenshot: r.snippet,
       });

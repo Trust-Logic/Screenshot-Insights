@@ -1,0 +1,13 @@
+digraph F0 {
+  graph [rankdir=LR, ordering=out, bgcolor="white", pad=0.5, nodesep=0.45, ranksep=0.7, fontname="Helvetica Neue",
+         labelloc=b, fontsize=26, fontcolor="#42526E", label="The same error, reported again and again, and Jira cannot read screenshots"];
+  node [fontname="Helvetica Neue", fontsize=18, margin="0.28,0.18", penwidth=2.2];
+  edge [fontname="Helvetica Neue", fontsize=14, penwidth=2.8, arrowsize=1.1];
+  a [label=<<B>KEY-101</B><BR/><FONT POINT-SIZE="13">screenshot: 502 Bad Gateway</FONT>>, shape=folder, style="filled", fillcolor="#DEEBFF", color="#0052CC"];
+  b [label=<<B>KEY-245</B><BR/><FONT POINT-SIZE="13">screenshot: 502 Bad Gateway</FONT>>, shape=folder, style="filled", fillcolor="#DEEBFF", color="#0052CC"];
+  c [label=<<B>KEY-388</B><BR/><FONT POINT-SIZE="13">screenshot: 502 Bad Gateway</FONT>>, shape=folder, style="filled", fillcolor="#DEEBFF", color="#0052CC"];
+  jira [label=<<B>Jira search</B><BR/><FONT POINT-SIZE="13">sees titles and text, not pixels</FONT>>, shape=box, style="rounded,filled", fillcolor="#FFEBE6", color="#DE350B"];
+  dup [label=<<B>Duplicates</B><BR/><FONT POINT-SIZE="13">the same bug triaged three times</FONT>>, shape=note, style="filled", fillcolor="#FFFFFF", color="#DE350B"];
+  a -> jira [color="#42526E"]; b -> jira [color="#42526E"]; c -> jira [color="#42526E"];
+  jira -> dup [label=<<B>no match</B>>, color="#DE350B", fontcolor="#DE350B"];
+}

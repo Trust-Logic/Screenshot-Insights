@@ -12,10 +12,12 @@ import {
   downloadAttachment,
   fetchAttachments,
   fetchBaseUrl,
+  fetchIssuesByKeys,
   fetchIssueSummary,
   JiraAttachment,
   MAX_ATTACHMENT_BYTES,
-  pngAttachments,
+  imageAttachments,
+  searchIssuesByText,
   searchIssuesWithAttachments,
 } from "../src/jira";
 
@@ -39,14 +41,15 @@ beforeEach(() => {
   api.asUser.mockClear();
 });
 
-describe("pngAttachments", () => {
-  it("keeps PNG files only", () => {
+describe("imageAttachments", () => {
+  it("keeps PNG and JPEG images (screenshots and scans) only", () => {
     const list = [
       attachment({ id: "1" }),
       attachment({ id: "2", mimeType: "image/jpeg" }),
       attachment({ id: "3", mimeType: "application/pdf" }),
+      attachment({ id: "4", mimeType: "image/gif" }),
     ];
-    expect(pngAttachments(list).map((a) => a.id)).toEqual(["1"]);
+    expect(imageAttachments(list).map((a) => a.id)).toEqual(["1", "2"]);
   });
 });
 
@@ -175,5 +178,72 @@ describe("fetchBaseUrl", () => {
   it("returns an empty text when the request fails", async () => {
     api.requestJira.mockRejectedValue(new Error("network"));
     expect(await fetchBaseUrl()).toBe("");
+  });
+});
+
+const jiraIssue = (key: string) => ({
+  key,
+  fields: { summary: `${key} summary`, status: { name: "Open" } },
+});
+
+describe("searchIssuesByText", () => {
+  it("searches the summary and the description as the user, with the words as one phrase", async () => {
+    api.requestJira.mockResolvedValue(ok({ issues: [jiraIssue("KEY-1")] }));
+    expect(await searchIssuesByText(["checkout", "error"])).toEqual([
+      { key: "KEY-1", summary: "KEY-1 summary", status: "Open" },
+    ]);
+    expect(api.asUser).toHaveBeenCalled();
+    expect(decodeURIComponent(requested())).toContain(
+      'summary ~ "checkout error" OR description ~ "checkout error"',
+    );
+    expect(requested()).toContain("maxResults=100");
+  });
+
+  it("keeps letters and digits of the words only, so JQL cannot be injected", async () => {
+    api.requestJira.mockResolvedValue(ok({ issues: [] }));
+    await searchIssuesByText(['err"or)', "50\\2", "***", "ошибка"]);
+    expect(decodeURIComponent(requested())).toContain('~ "error 502 ошибка"');
+  });
+
+  it("does not search when no word is left", async () => {
+    expect(await searchIssuesByText(["***", "()"])).toEqual([]);
+    expect(await searchIssuesByText([])).toEqual([]);
+    expect(api.requestJira).not.toHaveBeenCalled();
+  });
+
+  it("falls back to the key and an empty status", async () => {
+    api.requestJira.mockResolvedValue(ok({ issues: [{ key: "KEY-1" }] }));
+    expect(await searchIssuesByText(["x"])).toEqual([
+      { key: "KEY-1", summary: "KEY-1", status: "" },
+    ]);
+  });
+
+  it("throws when Jira refuses", async () => {
+    api.requestJira.mockResolvedValue(fail(400));
+    await expect(searchIssuesByText(["x"])).rejects.toThrow("Failed to search issues: 400");
+  });
+});
+
+describe("fetchIssuesByKeys", () => {
+  it("asks for the issues with key in, as the user", async () => {
+    api.requestJira.mockResolvedValue(ok({ issues: [jiraIssue("KEY-1")] }));
+    expect(await fetchIssuesByKeys(["KEY-1", "KEY-22", "KEY-1"])).toHaveLength(1);
+    expect(api.asUser).toHaveBeenCalled();
+    expect(decodeURIComponent(requested())).toContain("jql=key in (KEY-1,KEY-22)");
+  });
+
+  it("drops what is not an issue key, and does not search when nothing is left", async () => {
+    api.requestJira.mockResolvedValue(ok({ issues: [] }));
+    await fetchIssuesByKeys(["KEY-1", 'x") OR (1=1']);
+    expect(decodeURIComponent(requested())).toContain("key in (KEY-1)");
+    api.requestJira.mockClear();
+    expect(await fetchIssuesByKeys(["bad key"])).toEqual([]);
+    expect(await fetchIssuesByKeys([])).toEqual([]);
+    expect(api.requestJira).not.toHaveBeenCalled();
+  });
+
+  it("throws when Jira refuses", async () => {
+    api.requestJira.mockResolvedValue(fail(403));
+    await expect(fetchIssuesByKeys(["KEY-1"])).rejects.toThrow("Failed to search issues: 403");
   });
 });

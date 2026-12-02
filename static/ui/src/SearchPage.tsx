@@ -21,6 +21,7 @@ interface SearchResult {
   filename: string;
   similarity: number | null;
   textMatch: boolean;
+  issueTextMatch: boolean;
   snippet: string;
   verdict?: "same" | "similar" | "different";
 }
@@ -34,7 +35,7 @@ const MAX_SIDE = 2000;
 const percent = (v: number) => `${Math.round(v * 100)}%`;
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
-/** Downscales the screenshot and re-encodes it as JPEG so it fits into a resolver call. */
+/** Downscales the scan or screenshot and re-encodes it as JPEG so it fits into a resolver call. */
 async function toJpegBase64(file: Blob): Promise<string> {
   const bitmap = await createImageBitmap(file);
   const scale = Math.min(1, MAX_SIDE / Math.max(bitmap.width, bitmap.height));
@@ -90,13 +91,14 @@ const ResultCard = ({ result, words }: { result: SearchResult; words: string[] }
   >
     <Stack space="space.075">
       <Inline space="space.100" alignBlock="center" shouldWrap>
-        <Muted>{result.filename}</Muted>
+        {result.filename && <Muted>{result.filename}</Muted>}
         {result.status && <Lozenge>{result.status}</Lozenge>}
         {result.textMatch && <Lozenge appearance="success">text match</Lozenge>}
+        {result.issueTextMatch && <Lozenge appearance="success">in summary or description</Lozenge>}
         {result.similarity !== null && (
           <Lozenge appearance="inprogress">{percent(result.similarity)} semantic</Lozenge>
         )}
-        {result.verdict === "same" && <Lozenge appearance="success">same screen</Lozenge>}
+        {result.verdict === "same" && <Lozenge appearance="success">same page</Lozenge>}
       </Inline>
       {result.snippet && (
         <span style={{ fontSize: 13 }}>
@@ -161,7 +163,7 @@ export const SearchPage = () => {
     );
   };
 
-  // Ctrl+V of a screenshot anywhere on the page searches by it.
+  // Ctrl+V of a scan or screenshot anywhere on the page searches by it.
   useEffect(() => {
     const onPaste = (event: ClipboardEvent) => {
       const file = [...(event.clipboardData?.files ?? [])].find((f) => f.type.startsWith("image/"));
@@ -180,10 +182,10 @@ export const SearchPage = () => {
     <Box padding="space.200">
       <Stack space="space.200">
         <Stack space="space.050">
-          <Heading size="large">Screenshot Insights</Heading>
+          <Heading size="large">Similar Issue Finder</Heading>
           <Muted>
-            Search the text (OCR) of every indexed screenshot: by words and by meaning, or by
-            another screenshot.
+            Search the text of documents and screenshots (read with OCR) and of issues: by words and
+            by meaning, or by another scan or screenshot.
           </Muted>
         </Stack>
         <form
@@ -196,7 +198,7 @@ export const SearchPage = () => {
             <Box style={{ flexGrow: 1 }}>
               <Textfield
                 value={query}
-                placeholder="e.g. failed to load dashboard, invalid JQL, 502 Bad Gateway"
+                placeholder="e.g. total amount due, cloud hosting, 502 Bad Gateway"
                 onChange={(e) => setQuery((e.target as HTMLInputElement).value)}
               />
             </Box>
@@ -221,7 +223,7 @@ export const SearchPage = () => {
             }}
           >
             <Inline space="space.150" alignBlock="center">
-              <span>Search by screenshot: paste (Ctrl+V), drop an image here or</span>
+              <span>Search by a scan or screenshot: paste (Ctrl+V), drop an image here or</span>
               <Button
                 isLoading={busy && mode === "image"}
                 onClick={() => fileInput.current?.click()}
@@ -242,17 +244,13 @@ export const SearchPage = () => {
             </Inline>
             {previewSource(preview) && (
               <Box paddingBlockStart="space.100">
-                <img
-                  alt="Query screenshot"
-                  src={previewSource(preview)}
-                  style={{ maxHeight: 120 }}
-                />
+                <img alt="Query image" src={previewSource(preview)} style={{ maxHeight: 120 }} />
               </Box>
             )}
           </Box>
         </div>
         {busy && (
-          <Note loading title="Searching the screenshots…">
+          <Note loading title="Searching documents, screenshots and issues…">
             The first search after a pause can take a few seconds.
           </Note>
         )}
@@ -265,19 +263,23 @@ export const SearchPage = () => {
           <Stack space="space.100">
             {mode === "image" && (response.recognizedWords ?? 0) < 3 && (
               <Note tone="warning" title="Little text recognized">
-                Almost no text could be read from this screenshot.
+                Almost no text could be read from this image.
               </Note>
             )}
             {response.results.length === 0 && (response.recognizedWords ?? 3) >= 3 && (
-              <Note title="Nothing found">No screenshots match your search.</Note>
+              <Note title="Nothing found">
+                No documents, screenshots or issues match your search.
+              </Note>
             )}
             {response.results.map((r) => (
-              <ResultCard key={r.attachmentId} result={r} words={words} />
+              <ResultCard key={r.attachmentId || r.issueKey} result={r} words={words} />
             ))}
             {mode === "text" && (
               <Inline>
                 <AskRovo
-                  getPrompt={() => `Which issues have a screenshot with the text "${searched}"?`}
+                  getPrompt={() =>
+                    `Which issues have a document or screenshot with the words "${searched}"?`
+                  }
                 />
               </Inline>
             )}

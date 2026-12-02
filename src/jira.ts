@@ -44,8 +44,11 @@ export async function fetchIssueSummary(
   return { summary: body.fields?.summary ?? issueKey, status: body.fields?.status?.name ?? "" };
 }
 
-export const pngAttachments = (attachments: JiraAttachment[]) =>
-  attachments.filter((a) => a.mimeType === "image/png");
+/** Image types the OCR reads: screenshots (PNG) and scans or photos (JPEG). */
+const IMAGE_TYPES = new Set(["image/png", "image/jpeg"]);
+
+export const imageAttachments = (attachments: JiraAttachment[]) =>
+  attachments.filter((a) => IMAGE_TYPES.has(a.mimeType));
 
 export async function downloadAttachment(id: string, actor: Actor): Promise<Buffer> {
   const response = await client(actor).requestJira(route`/rest/api/3/attachment/content/${id}`);
@@ -93,6 +96,49 @@ export async function searchIssuesWithAttachments(
     })),
     nextPageToken: body.nextPageToken,
   };
+}
+
+export interface IssueHit {
+  key: string;
+  summary: string;
+  status: string;
+}
+
+const ISSUE_KEY = /^[A-Z][A-Z0-9_]*-\d+$/;
+const MAX_JQL_HITS = 100;
+
+/** One page of a JQL search as the user: Jira leaves out the issues the user cannot see. */
+async function searchAsUser(jql: string): Promise<IssueHit[]> {
+  const response = await api
+    .asUser()
+    .requestJira(
+      route`/rest/api/3/search/jql?jql=${jql}&fields=summary,status&maxResults=${String(MAX_JQL_HITS)}`,
+    );
+  if (!response.ok) throw new Error(`Failed to search issues: ${response.status}`);
+  const body = (await response.json()) as {
+    issues?: { key: string; fields?: { summary?: string; status?: { name?: string } } }[];
+  };
+  return (body.issues ?? []).map((i) => ({
+    key: i.key,
+    summary: i.fields?.summary ?? i.key,
+    status: i.fields?.status?.name ?? "",
+  }));
+}
+
+/** Issues whose summary or description contain all the words (JQL as the user). */
+export async function searchIssuesByText(words: string[]): Promise<IssueHit[]> {
+  // JQL text search has reserved characters: keep letters and digits only
+  const terms = words.map((w) => w.replace(/[^\p{L}\p{N}]/gu, "")).filter(Boolean);
+  if (terms.length === 0) return [];
+  const phrase = `"${terms.join(" ")}"`;
+  return searchAsUser(`summary ~ ${phrase} OR description ~ ${phrase}`);
+}
+
+/** The data of the given issues in one request (`key in (…)`), as the user: only the visible ones. */
+export async function fetchIssuesByKeys(keys: string[]): Promise<IssueHit[]> {
+  const valid = [...new Set(keys.filter((k) => ISSUE_KEY.test(k)))].slice(0, MAX_JQL_HITS);
+  if (valid.length === 0) return [];
+  return searchAsUser(`key in (${valid.join(",")})`);
 }
 
 /** The address of the Jira site (for links in answers), without a trailing slash; "" if unknown. */

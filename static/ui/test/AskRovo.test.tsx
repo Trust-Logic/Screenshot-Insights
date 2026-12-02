@@ -42,7 +42,7 @@ describe("AskRovo", () => {
     expect(bridge.rovo.open).toHaveBeenCalledWith({
       type: "forge",
       agentKey: "screenshot-insights-agent",
-      agentName: "Screenshot Insights",
+      agentName: "Similar Issue Finder",
       prompt: "Which issues look like this?",
     });
   });

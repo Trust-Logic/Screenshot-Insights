@@ -2,7 +2,7 @@ digraph Architecture {
   graph [
     rankdir=TB, compound=true, splines=true, nodesep=0.6, ranksep=0.9,
     fontname="Helvetica Neue", fontsize=22, labelloc=t, pad=0.5, bgcolor="white",
-    label=<<B>Screenshot Insights</B> — Forge app architecture<BR/><FONT POINT-SIZE="13" COLOR="#6B778C">local OCR · local embeddings · vector search in Forge SQL</FONT>>
+    label=<<B>Similar Issue Finder: Documents &amp; Scans</B> — Forge app architecture<BR/><FONT POINT-SIZE="13" COLOR="#6B778C">local OCR · local embeddings · vector search in Forge SQL</FONT>>
   ];
   node [fontname="Helvetica Neue", fontsize=12, shape=box, style="rounded,filled", color="#C1C7D0", fillcolor="white", penwidth=1.2, margin="0.2,0.12"];
   edge [fontname="Helvetica Neue", fontsize=10, color="#6B778C", fontcolor="#42526E", penwidth=1.4, arrowsize=0.8];
@@ -12,9 +12,9 @@ digraph Architecture {
     label=<<B>Jira Cloud</B>>; labeljust=l; fontsize=15; fontcolor="#0747A6";
     style="rounded,filled"; color="#4C9AFF"; fillcolor="#DEEBFF"; penwidth=1.6;
 
-    issue   [label=<<B>Issue</B><BR/><FONT POINT-SIZE="10">PNG attachments</FONT>>, shape=folder, fillcolor="#FFFFFF", color="#0052CC"];
+    issue   [label=<<B>Issue</B><BR/><FONT POINT-SIZE="10">PNG / JPEG attachments</FONT>>, shape=folder, fillcolor="#FFFFFF", color="#0052CC"];
     events  [label=<<B>Issue events</B><BR/><FONT POINT-SIZE="10">created / updated</FONT>>, shape=cds, fillcolor="#FFFFFF", color="#0052CC"];
-    api     [label=<<B>Jira REST API</B><BR/><FONT POINT-SIZE="10">attachments · summary · issue links</FONT>>, fillcolor="#FFFFFF", color="#0052CC"];
+    api     [label=<<B>Jira REST API</B><BR/><FONT POINT-SIZE="10">attachments · issue links · text search (JQL)</FONT>>, fillcolor="#FFFFFF", color="#0052CC"];
   }
 
   // ───────────── Custom UI ─────────────
@@ -22,8 +22,8 @@ digraph Architecture {
     label=<<B>Forge Custom UI</B> <FONT POINT-SIZE="11">(React + Atlaskit)</FONT>>; labeljust=l; fontsize=15; fontcolor="#403294";
     style="rounded,filled"; color="#998DD9"; fillcolor="#EAE6FF"; penwidth=1.6;
 
-    panel [label=<<B>Issue Panel</B><BR/><FONT POINT-SIZE="10">jira:issuePanel</FONT><BR/><FONT POINT-SIZE="10" COLOR="#6B778C">similar screenshots · changed words · link issues</FONT>>, fillcolor="#FFFFFF", color="#6554C0"];
-    page  [label=<<B>Global Page</B><BR/><FONT POINT-SIZE="10">jira:globalPage</FONT><BR/><FONT POINT-SIZE="10" COLOR="#6B778C">search by words or by screenshot</FONT>>, fillcolor="#FFFFFF", color="#6554C0"];
+    panel [label=<<B>Issue Panel</B><BR/><FONT POINT-SIZE="10">jira:issuePanel</FONT><BR/><FONT POINT-SIZE="10" COLOR="#6B778C">similar documents · changed words · link issues</FONT>>, fillcolor="#FFFFFF", color="#6554C0"];
+    page  [label=<<B>Global Page</B><BR/><FONT POINT-SIZE="10">jira:globalPage</FONT><BR/><FONT POINT-SIZE="10" COLOR="#6B778C">search by words or by image</FONT>>, fillcolor="#FFFFFF", color="#6554C0"];
   }
 
   // ───────────── Rovo / MCP ─────────────
@@ -74,7 +74,7 @@ digraph Architecture {
   events  -> trigger  [color="#FF8B00", penwidth=2.2];
   trigger -> queue    [label=" issueKey", color="#FF8B00", fontcolor="#FF8B00", penwidth=2.2];
   queue   -> consumer [color="#FF8B00", penwidth=2.2];
-  consumer -> api     [label=" download PNG\n(as app)", color="#FF8B00", fontcolor="#FF8B00", style=dashed, constraint=false];
+  consumer -> api     [label=" download image\n(as app)", color="#FF8B00", fontcolor="#FF8B00", style=dashed, constraint=false];
   consumer -> ocr     [label=" 1 · OCR", color="#FF8B00", fontcolor="#FF8B00", penwidth=2.2];
   ocr      -> llm     [label=" 2 · words → vectors", color="#FF8B00", fontcolor="#FF8B00", penwidth=2.2];
   llm      -> idx     [label=" 3 · INSERT", color="#FF8B00", fontcolor="#FF8B00", penwidth=2.2];
@@ -89,7 +89,7 @@ digraph Architecture {
   resolver -> idx    [color="#0052CC", penwidth=2];
   resolver -> api    [label=" attachments · links\n(as user)", color="#0052CC", fontcolor="#0052CC", style=dashed, constraint=false];
 
-  search -> ocr   [label=" screenshot\nquery", color="#00B8D9", fontcolor="#008DA6", penwidth=2, constraint=false];
+  search -> ocr   [label=" image\nquery", color="#00B8D9", fontcolor="#008DA6", penwidth=2, constraint=false];
   search -> llm   [label=" text query", color="#00B8D9", fontcolor="#008DA6", penwidth=2, constraint=false];
   search -> idx   [label=" LIKE + vectors\n(RRF)", color="#0052CC", fontcolor="#0052CC", penwidth=2];
   search -> chunk [color="#0052CC", penwidth=2];
@@ -107,6 +107,7 @@ digraph Architecture {
   actions -> idx     [label=" same search\nand rules as\nthe panel", color="#0052CC", fontcolor="#0052CC", penwidth=2];
   actions -> chunk   [color="#0052CC", penwidth=2];
   actions -> llm     [label=" text query", color="#00B8D9", fontcolor="#008DA6", penwidth=2, constraint=false];
+  search -> api      [label=" JQL: words in summary,\ndescription · key in (...)\n(as user)", color="#0052CC", fontcolor="#0052CC", style=dashed, constraint=false];
   actions -> api     [label=" visibility check\n(as user)", color="#0052CC", fontcolor="#0052CC", style=dashed, constraint=false];
 
   // ───────────── Legend ─────────────

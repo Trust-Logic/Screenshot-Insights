@@ -12,7 +12,7 @@ import { notifyIssuePanels } from "./related";
 import {
   JiraAttachment,
   MAX_ATTACHMENT_BYTES,
-  pngAttachments,
+  imageAttachments,
   searchIssuesWithAttachments,
 } from "./jira";
 import {
@@ -64,7 +64,7 @@ const pendingCount = async (): Promise<number> => {
   return Number(count);
 };
 
-/** Images (PNG, small enough, inside the window) of the page that are not indexed yet. */
+/** Images (PNG or JPEG, small enough, inside the window) of the page that are not indexed yet. */
 async function unindexed(attachments: { issueKey: string; file: JiraAttachment }[]) {
   const known = new Set<string>();
   for (const part of chunks(attachments, IN_CHUNK)) {
@@ -112,7 +112,7 @@ async function runDiscover(pageToken?: string): Promise<void> {
     const result = await searchIssuesWithAttachments(since, token);
     const images = result.issues.flatMap((issue) =>
       createdSince(
-        pngAttachments(issue.attachments).filter((a) => a.size <= MAX_ATTACHMENT_BYTES),
+        imageAttachments(issue.attachments).filter((a) => a.size <= MAX_ATTACHMENT_BYTES),
         since,
       ).map((file) => ({ issueKey: issue.key, file })),
     );

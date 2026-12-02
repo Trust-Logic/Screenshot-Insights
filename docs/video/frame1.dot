@@ -1,21 +1,28 @@
 digraph F1 {
-  graph [rankdir=LR, ordering=out, bgcolor="white", pad=0.5, nodesep=0.45, ranksep=0.55, fontname="Helvetica Neue",
-         labelloc=b, fontsize=26, fontcolor="#42526E", label="When a screenshot is attached, it's processed in the background"];
+  graph [rankdir=TB, newrank=true, ordering=out, bgcolor="white", pad=0.5, nodesep=0.5, ranksep=0.9, fontname="Helvetica Neue",
+         labelloc=b, fontsize=26, fontcolor="#42526E", label="When a document scan or a screenshot is attached, it's processed in the background"];
   node [fontname="Helvetica Neue", fontsize=18, margin="0.28,0.18", penwidth=2.2];
   edge [fontname="Helvetica Neue", fontsize=14, penwidth=2.8, arrowsize=1.1];
   subgraph cluster_forge {
     label=<<FONT COLOR="transparent">.</FONT>>; labeljust=l; labelloc=t; fontname="Helvetica Neue"; fontsize=24; fontcolor="transparent";
     style="rounded,filled"; color="transparent"; fillcolor="transparent"; penwidth=3.5; margin=28;
-    shot [label=<<B>Screenshot</B><BR/><FONT POINT-SIZE="13">attached to an issue</FONT>>, shape=folder, style="filled", fillcolor="#DEEBFF", color="#0052CC"];
-    ocr [label=<<B>Tesseract OCR</B><BR/><FONT POINT-SIZE="13">image → text</FONT>>, shape=box, style="rounded,filled,invis", fillcolor="#FFF0B3", color="#FF991F"];
-    llm [label=<<B>MiniLM</B><BR/><FONT POINT-SIZE="13">text → 384-dim vectors</FONT>>, shape=box, style="rounded,filled,invis", fillcolor="#E6FCFF", color="#00B8D9"];
-    sql [label=<<B>Forge SQL</B><BR/><FONT POINT-SIZE="13">stores + searches vectors</FONT>>, shape=cylinder, style="filled,invis", fillcolor="#EAE6FF", color="#6554C0"];
-    c1 [label=<<B>KEY-123</B><BR/><FONT POINT-SIZE="13">similar screenshot</FONT>>, shape=note, style="filled,invis", fillcolor="#FFFFFF", color="#6554C0"];
-    c2 [label=<<B>KEY-456</B><BR/><FONT POINT-SIZE="13">similar screenshot</FONT>>, shape=note, style="filled,invis", fillcolor="#FFFFFF", color="#6554C0"];
+    shot [label=<<B>Document scan or screenshot</B><BR/><FONT POINT-SIZE="13">PNG / JPEG, attached to an issue</FONT>>, shape=folder, style="filled", fillcolor="#DEEBFF", color="#0052CC"];
+    ocr [label=<<B>Tesseract OCR</B><BR/><FONT POINT-SIZE="13">image → text</FONT>>, shape=box, style="invis,rounded,filled", fillcolor="#FFF0B3", color="#FF991F"];
+    llm [label=<<B>MiniLM</B><BR/><FONT POINT-SIZE="13">text → 384-dim vectors</FONT>>, shape=box, style="invis,rounded,filled", fillcolor="#E6FCFF", color="#00B8D9"];
+    sql [label=<<B>Forge SQL</B><BR/><FONT POINT-SIZE="13">stores + searches vectors</FONT>>, shape=cylinder, style="invis,filled", fillcolor="#EAE6FF", color="#6554C0"];
+    rovo [label=<<B>Rovo agent · MCP</B><BR/><FONT POINT-SIZE="13">chat, Studio, IDE</FONT>>, shape=box, style="invis,rounded,filled", fillcolor="#EAE6FF", color="#6554C0"];
+    query [label=<<B>Search</B><BR/><FONT POINT-SIZE="13">“cloud hosting payment”</FONT>>, shape=box, style="invis,rounded,filled", fillcolor="#FFFFFF", color="#42526E"];
+    jira [label=<<B>Jira</B><BR/><FONT POINT-SIZE="13">JQL, as the user:</FONT><BR/><FONT POINT-SIZE="13">only issues you can open</FONT>>, shape=box, style="invis,rounded,filled", fillcolor="#DEEBFF", color="#0052CC"];
+    res [label=<<B>One ranked list</B><BR/><FONT POINT-SIZE="13">1 · in Jira and on a screenshot</FONT><BR/><FONT POINT-SIZE="13">2 · in Jira only</FONT><BR/><FONT POINT-SIZE="13">3 · on a screenshot only</FONT>>, shape=note, style="invis,filled", fillcolor="#FFFFFF", color="#0052CC"];
+    {rank=same; shot; ocr; llm; sql;}
+    {rank=same; rovo; query; jira; res;}
   }
   shot -> ocr [label=<<B>Background indexing</B>>, color="#FF8B00", fontcolor="#FF8B00", style=invis];
   ocr -> llm [label=<<B>words</B>>, color="#FF8B00", fontcolor="#FF8B00", style=invis];
   llm -> sql [label=<<B>INSERT</B>>, color="#FF8B00", fontcolor="#FF8B00", style=invis];
-  sql -> c2 [label="", color="#0052CC", fontcolor="#0052CC", style=invis];
-  sql -> c1 [label=<<B>Vector Search</B>>, color="#0052CC", fontcolor="#0052CC", style=invis];
+  rovo -> query [label=<<B>ask</B>>, color="#6554C0", fontcolor="#6554C0", style=invis];
+  query -> sql [label=<<B>1 · vector search</B>>, color="#6554C0", fontcolor="#6554C0", constraint=false, style=invis];
+  query -> jira [label=<<B>2 · JQL: words in<BR/>summary + description</B>>, color="#0052CC", fontcolor="#0052CC", style=invis];
+  sql -> jira [label=<<B>JQL: key in (found issues)</B>>, color="#0052CC", fontcolor="#0052CC", style=invis];
+  jira -> res [label="", color="#0052CC", fontcolor="#0052CC", style=invis];
 }

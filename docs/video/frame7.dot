@@ -1,0 +1,15 @@
+digraph F7 {
+  graph [rankdir=LR, ordering=out, bgcolor="white", pad=0.5, nodesep=0.45, ranksep=0.7, fontname="Helvetica Neue",
+         labelloc=b, fontsize=26, fontcolor="#42526E", label="Rovo and MCP bring the question, the app decides the answer"];
+  node [fontname="Helvetica Neue", fontsize=18, margin="0.28,0.18", penwidth=2.2];
+  edge [fontname="Helvetica Neue", fontsize=14, penwidth=2.8, arrowsize=1.1];
+  chat [label=<<B>Rovo chat</B><BR/><FONT POINT-SIZE="13">“Did we pay for hosting?”</FONT>>, shape=box, style="rounded,filled", fillcolor="#EAE6FF", color="#6554C0"];
+  mcp [label=<<B>MCP client</B><BR/><FONT POINT-SIZE="13">Claude, Cursor, IDE</FONT>>, shape=box, style="rounded,filled", fillcolor="#EAE6FF", color="#6554C0"];
+  act [label=<<B>Forge actions</B><BR/><FONT POINT-SIZE="13">similar issues · search by text</FONT>>, shape=box, style="rounded,filled", fillcolor="#E3FCEF", color="#00875A"];
+  eng [label=<<B>Screenshots + Jira text</B><BR/><FONT POINT-SIZE="13">OCR index, vectors, JQL as the user</FONT>>, shape=cylinder, style="filled", fillcolor="#EAE6FF", color="#6554C0"];
+  res [label=<<B>Issue list</B><BR/><FONT POINT-SIZE="13">links, status, matching text</FONT>>, shape=note, style="filled", fillcolor="#FFFFFF", color="#0052CC"];
+  chat -> act [label=<<B>agent</B>>, color="#6554C0", fontcolor="#6554C0"];
+  mcp -> act [label=<<B>MCP</B>>, color="#6554C0", fontcolor="#6554C0"];
+  act -> eng [color="#FF8B00"];
+  eng -> res [color="#0052CC"];
+}

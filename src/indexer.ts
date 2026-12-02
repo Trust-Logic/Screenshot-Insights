@@ -7,7 +7,12 @@ import { getAi } from "./ai";
 import { forgeSQL } from "./db";
 import { imageChunk, imageIndex, indexTask } from "./entities";
 import { notifyIssuePanels } from "./related";
-import { downloadAttachment, fetchAttachments, MAX_ATTACHMENT_BYTES, pngAttachments } from "./jira";
+import {
+  downloadAttachment,
+  fetchAttachments,
+  MAX_ATTACHMENT_BYTES,
+  imageAttachments,
+} from "./jira";
 import { chunkTexts, embeddingInput, extractErrorTokens, tokenize } from "./textDiff";
 
 const MAX_FULL_TEXT = 200_000;
@@ -124,12 +129,12 @@ export async function indexFiles(
 }
 
 /**
- * Indexes the PNG attachments of an issue that are not in the index yet (OCR + embeddings).
+ * Indexes the image attachments (PNG, JPEG) of an issue that are not in the index yet (OCR + embeddings).
  * Idempotent, so it is safe to run on every issue event. Returns the number of new images.
  */
 export async function indexIssue(issueKey: string): Promise<number> {
   const images = createdSince(
-    pngAttachments(await fetchAttachments(issueKey, "app")).filter(
+    imageAttachments(await fetchAttachments(issueKey, "app")).filter(
       (a) => a.size <= MAX_ATTACHMENT_BYTES,
     ),
     await getWindowCutoff(),

@@ -1,14 +1,21 @@
-# Screenshot Insights — OCR + Vector Search for Jira
+# Similar Issue Finder: Documents & Scans — OCR + Vector Search for Jira
 
 > Codegeist project.
 
-A Jira Forge app that works with **screenshots attached to issues**. It does three things:
+A Jira Forge app that makes **scans of documents attached to issues** searchable: invoices, contracts, forms, certificates, photos of printed pages, and screenshots too (a screenshot is just another image of text). It reads the text of every attached PNG or JPEG, so an issue can be found by what is written inside its documents. It does three things:
 
-1. **Similar screenshots** – finds attachments in _other_ issues that show the same screen, a crop of it, or the same error text.
-2. **Screenshot search** – a global page that finds screenshots by typed words or by uploading a screenshot.
-3. **A bridge for Rovo and MCP** – the same search is available to Rovo agents and other MCP clients as two tools, so they can work with the screenshots of the customer's issues, which they cannot read themselves (see [Rovo](#rovo-agent-skills-mcp)).
+1. **Similar documents** – finds images in _other_ issues that show the same page or screen, a crop of it, or the same text or error message.
+2. **Document search** – a global page that finds documents and screenshots by typed words, or by uploading a scan or a screenshot. The same words are also searched in the summary and description of issues, and a match there ranks higher.
+3. **A bridge for Rovo and MCP** – the same search is available to Rovo agents and other MCP clients as two tools, so they can work with the documents and screenshots of the customer's issues, which they cannot read themselves (see [Rovo](#rovo-agent-skills-mcp)).
 
 Everything runs inside Forge: OCR (`tesseract.js`), sentence embeddings (`all-MiniLM-L6-v2` via ONNX) and the storage/vector search (**Forge SQL + TiDB `VECTOR`** through `forge-sql-orm` and Drizzle).
+
+## What it reads
+
+- **Document scans and photos of printed pages** (invoices, contracts, forms, certificates, reports) and **screenshots**: any PNG or JPEG attachment up to 8 MB with **English** text.
+- It works best on clean, straight, readable text. A rough scan (skewed, blurred, noisy) is still read: in the automated test (`test/documents.ocr.test.ts`, a synthetic scan, not real customer data) 49 of 51 words of a page were found, and the scan was taken for the same page as the clean one.
+- It does **not** read PDF files, handwriting, other languages, or images without text. A multi-page document has to be attached as one image per page.
+- The app does not care whether an image is a screenshot or a scan; the repository and some identifiers (`screenshot-insights-agent`, `find-duplicate-screenshots`) keep the first name of the project.
 
 ## How it works
 
@@ -16,11 +23,11 @@ Everything runs inside Forge: OCR (`tesseract.js`), sentence embeddings (`all-Mi
 
 ### Indexing (background)
 
-![Indexing a screenshot](docs/uml/indexing.svg)
+![Indexing an image](docs/uml/indexing.svg)
 
 `avi:jira:created:issue` / `avi:jira:updated:issue` → `onIssueEvent` puts the issue key on the `index-queue` → `indexConsumer` (`src/indexer.ts`):
 
-1. Lists the issue's PNG attachments (≤ 8 MB) and skips the ones already indexed.
+1. Lists the issue's PNG and JPEG attachments (≤ 8 MB) and skips the ones already indexed.
 2. Runs **OCR** (Tesseract, English) on the new images.
 3. Keeps word-like tokens, the lines that look like an **error message**, and the full text.
 4. Computes a **384-dim MiniLM embedding** of the whole text and of its four quarters (so a small crop can still match the page that contains it).
@@ -30,38 +37,38 @@ Everything runs inside Forge: OCR (`tesseract.js`), sentence embeddings (`all-Mi
 
 ![Hourly catch-up](docs/uml/catchup.svg)
 
-Issue events can be missed (the app was installed later, a function failed), so an hourly **scheduled trigger** (`onSchedule`) makes sure every screenshot of the look-back window ends up in the index (`src/sync.ts`):
+Issue events can be missed (the app was installed later, a function failed), so an hourly **scheduled trigger** (`onSchedule`) makes sure every image of the look-back window ends up in the index (`src/sync.ts`):
 
 1. `onSchedule` pushes a message to the `discover-queue`.
-2. `discoverConsumer` searches Jira (`updated >= <window start> AND attachments IS NOT EMPTY`, 100 issues per page, continuing itself through the queue for large sites), keeps the PNG attachments (≤ 8 MB) of the window that are not in `image_index`, and **marks** them as rows of `index_task` (`INSERT IGNORE`, so a screenshot is never added twice).
+2. `discoverConsumer` searches Jira (`updated >= <window start> AND attachments IS NOT EMPTY`, 100 issues per page, continuing itself through the queue for large sites), keeps the PNG and JPEG attachments (≤ 8 MB) of the window that are not in `image_index`, and **marks** them as rows of `index_task` (`INSERT IGNORE`, so a screenshot is never added twice).
 3. If tasks are pending and no batch chain is running, it starts one on the `index-batch-queue`. `indexBatchConsumer` takes the **10 newest** tasks (`BATCH_SIZE`), indexes them (OCR + embeddings), deletes the finished tasks and, while tasks are left, queues the next batch with a **30 s delay** (`BATCH_DELAY_SECONDS`). The chain ends when no task is left.
-4. A screenshot that cannot be read is retried up to 3 times (`MAX_ATTEMPTS`); its row then stays, so the scan does not add it again. Only one batch runs at a time (queue `concurrency` limit 1), and a KVS heartbeat prevents a second chain while one is running.
-5. A screenshot attached to a new or changed issue is indexed at once by the issue event into the same index (`image_index`), so the scan skips it. If the scan had marked it before the event came, the event deletes that task, and a batch drops a task whose screenshot is already indexed without reading it again. The issue event also sends the admin event when it indexed at least one new screenshot (not for an update without one), so the page shows it.
+4. An image that cannot be read is retried up to 3 times (`MAX_ATTEMPTS`); its row then stays, so the scan does not add it again. Only one batch runs at a time (queue `concurrency` limit 1), and a KVS heartbeat prevents a second chain while one is running.
+5. An image attached to a new or changed issue is indexed at once by the issue event into the same index (`image_index`), so the scan skips it. If the scan had marked it before the event came, the event deletes that task, and a batch drops a task whose screenshot is already indexed without reading it again. The issue event also sends the admin event when it indexed at least one new screenshot (not for an update without one), so the page shows it.
 
 ### Similar images (issue panel)
 
-![Similar screenshots and search](docs/uml/search.svg)
+![Similar documents and search](docs/uml/search.svg)
 
 `findSimilar` (`src/index.ts`, `src/candidates.ts`, `src/textDiff.ts`):
 
 - Every chunk vector of the issue's images is searched with `VEC_COSINE_DISTANCE` among the chunks of **other** issues (plus a whole-text nearest-neighbour safety net).
 - Candidates are re-scored with the words: Jaccard overlap, containment of a crop in a larger text, shared word pairs, and shared error tokens → verdict `same` / `similar` / `different`.
 - The best match per issue (max 3) is shown with removed/added words. You can link the issues (`Relates`) or jump to the issue. Issues the user cannot see are dropped (the issue is loaded as the user).
-- **No polling.** The panel asks `findSimilar` when it opens. When a screenshot is indexed (by an issue event or by a batch of the hourly scan), `notifyIssuePanels` (`src/related.ts`) sends an event `{ type: "issue" }` (no data) to the **signed channel of each issue the new screenshot concerns**: its own issue, and every issue that has a screenshot it matches, found with the same vector search and the same rule as the panel (`isRelevantMatch`). So a panel that showed "no similar screenshots" updates when a matching screenshot appears in another issue, and the panels of unrelated issues are not disturbed. At most 25 issues are told per indexing. The panel then asks `findSimilar` again, which loads everything as the viewing user. The channel is `issue-index-<KEY>`; the token comes from `getRealtimeToken`, which gives one only to a user who can see the issue, and Forge delivers an event only to a subscription whose token has exactly the same claims (`{ scope: "issue", issueKey }`), so a token works for its own issue only. The match is computed from the new screenshot's side, so it can differ slightly from what the other panel's own search finds; the panel always has the last word.
+- **No polling.** The panel asks `findSimilar` when it opens. When an image is indexed (by an issue event or by a batch of the hourly scan), `notifyIssuePanels` (`src/related.ts`) sends an event `{ type: "issue" }` (no data) to the **signed channel of each issue the new screenshot concerns**: its own issue, and every issue that has a screenshot it matches, found with the same vector search and the same rule as the panel (`isRelevantMatch`). So a panel that showed "no similar screenshots" updates when a matching screenshot appears in another issue, and the panels of unrelated issues are not disturbed. At most 25 issues are told per indexing. The panel then asks `findSimilar` again, which loads everything as the viewing user. The channel is `issue-index-<KEY>`; the token comes from `getRealtimeToken`, which gives one only to a user who can see the issue, and Forge delivers an event only to a subscription whose token has exactly the same claims (`{ scope: "issue", issueKey }`), so a token works for its own issue only. The match is computed from the new screenshot's side, so it can differ slightly from what the other panel's own search finds; the panel always has the last word.
 
 ### Search (global page)
 
 `searchText` / `searchImage` (`src/search.ts`):
 
-- **Text** – SQL `LIKE` on the stored OCR text + semantic search over the vectors, fused with **Reciprocal Rank Fusion**.
-- **Image** – the uploaded screenshot (≤ 6 MB) is OCR'd and matched exactly like an indexed image (whole text + quarters).
+- **Text** – SQL `LIKE` on the stored OCR text + semantic search over the vectors, fused with **Reciprocal Rank Fusion**. Then Jira is asked as the user with two JQL requests at the same time: the words in the **summary and description** (`summary ~ "…" OR description ~ "…"`), and `key in (<issues of the found screenshots>)`, which returns the data (summary, status) of those issues in one request instead of one request per issue. Jira leaves out issues the user cannot see; an issue it did not return is asked for one by one, so nothing is shown without that check. **Order:** found in Jira and on a screenshot first, then found in Jira only (no screenshot, badge _in summary or description_), then found on a screenshot only. A match in the text of the issue ranks higher than a match on a screenshot. If Jira fails, the screenshot results are still returned.
+- **Image** – the uploaded scan or screenshot (≤ 6 MB) is OCR'd and matched exactly like an indexed image (whole text + quarters).
 
 ### Rovo (agent, skills, MCP)
 
-**The app is a bridge between Rovo / MCP and the customer's data.** Screenshots are pixels: neither Rovo nor an MCP client can search them. The app reads and indexes them inside Forge, and offers the result as tools. The split of work is the point:
+**The app is a bridge between Rovo / MCP and the customer's data.** Scans and screenshots are pixels: neither Rovo nor an MCP client can search them. The app reads and indexes them inside Forge, and offers the result as tools. The split of work is the point:
 
 - **Rovo or the MCP client brings the context**: what the user asks (an issue key, some words from a screen) and the conversation around it. It also words the final reply.
-- **The app decides what comes out**: which screenshots match (the same thresholds and rules as the panel and the search page), which issues the user may see, how many are returned and which facts go with each (link, status, similarity, why it matches). The model does not get raw data to pick from, so it cannot show a weaker match or an issue the user cannot open, and it is told to add nothing that the tools did not return.
+- **The app decides what comes out**: which documents match (the same thresholds and rules as the panel and the search page), which issues the user may see, how many are returned and which facts go with each (link, status, similarity, why it matches). The model does not get raw data to pick from, so it cannot show a weaker match or an issue the user cannot open, and it is told to add nothing that the tools did not return.
 
 So an answer in the chat, in the issue panel and on the search page is the same result, whoever asks.
 
@@ -88,10 +95,10 @@ rovo:mcp    ──────────────────────�
 
 **Actions** (`src/agent.ts`). They answer with issues, not images: a Rovo answer is text, so every issue comes as its key, a link, summary, status and why it matches.
 
-| Action                  | Input      | What it returns                                                                                                                                                                                                                                                                                         |
-| ----------------------- | ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `find-similar-issues`   | `issueKey` | The same search and rule as the issue panel (`findSimilarMatches`, `src/similar.ts`): up to 3 issues with the similarity, the verdict (same screen / similar / same error text), the screenshots compared and whether the issues are linked; also how many screenshots of the issue are not indexed yet |
-| `search-issues-by-text` | `query`    | The same search as the global page (`searchByText`): the best screenshot of each issue, at most 10 issues, with the text found on it                                                                                                                                                                    |
+| Action                  | Input      | What it returns                                                                                                                                                                                                                                                                                       |
+| ----------------------- | ---------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `find-similar-issues`   | `issueKey` | The same search and rule as the issue panel (`findSimilarMatches`, `src/similar.ts`): up to 3 issues with the similarity, the verdict (same page / similar / same error text), the screenshots compared and whether the issues are linked; also how many screenshots of the issue are not indexed yet |
+| `search-issues-by-text` | `query`    | The same search as the global page (`searchByText`): the best image of each issue (or an issue found only by its summary or description), at most 10 issues, with the text found on it                                                                                                                |
 
 Both only read (`actionVerb: GET`). Every issue is loaded as the user who asks, so issues the user cannot see never appear, and a failure comes back as a short message with no details (they are in the log). The text search embeds the query, so it runs in its own function, apart from the one that only reads the index.
 
@@ -102,7 +109,7 @@ Both only read (`actionVerb: GET`). Every issue is loaded as the user who asks, 
 | Skill                        | File                                         | What it holds                                                                                                                                                                                        |
 | ---------------------------- | -------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `find-duplicate-screenshots` | `skills/find-duplicate-screenshots/SKILL.md` | Which action to use (by an issue key or by words from a screen), how to answer, what to say when the answer is empty or incomplete, and what never to do (invent issues, call two issues duplicates) |
-| `screenshot-insights-help`   | `skills/screenshot-insights-help/SKILL.md`   | The help: what the app does, where to use it, how to read a match, why a screenshot may be missing (PNG, 8 MB, English, look-back window), privacy                                                   |
+| `screenshot-insights-help`   | `skills/screenshot-insights-help/SKILL.md`   | The help: what the app does, where to use it, how to read a match, why a document may be missing (PNG or JPEG, 8 MB, English, look-back window), privacy                                             |
 
 A skill that uses actions lists them in `dependencies.tools` and in `allowed-tools`. The help is plain text, so when behaviour changes (formats, limits, window) update it together with this README. `test/manifest.test.ts` checks that the manifest and the skills agree (names, descriptions, tools, the agent using them).
 
@@ -121,9 +128,9 @@ The diagrams above are PlantUML (`docs/uml/*.puml`) rendered to SVG next to the 
 | File              | Shows                                                                                          |
 | ----------------- | ---------------------------------------------------------------------------------------------- |
 | `components.puml` | Components: Jira, Custom UI, backend functions, queues, local engines, storage, realtime, Rovo |
-| `indexing.puml`   | Indexing a screenshot attached to an issue, and the events sent afterwards                     |
+| `indexing.puml`   | Indexing an image attached to an issue, and the events sent afterwards                         |
 | `catchup.puml`    | The hourly scan: discover, index tasks, batches with a pause, errors and the "Stalled" status  |
-| `search.puml`     | Similar screenshots in the issue panel, search by words and by screenshot                      |
+| `search.puml`     | Similar documents in the issue panel, search by words and by image                             |
 | `realtime.puml`   | Signed channels: tokens, claims, events without data                                           |
 | `rovo.puml`       | Rovo agent and MCP: what Rovo does and what the app does                                       |
 | `data-model.puml` | The three Forge SQL tables                                                                     |
@@ -168,7 +175,7 @@ There is a single migration, `v1`, that creates the three tables with their inde
 
 | Function         | Resolver           | Description                                                                                      |
 | ---------------- | ------------------ | ------------------------------------------------------------------------------------------------ |
-| `resolver`       | `findSimilar`      | Similar images of the current issue's PNG attachments                                            |
+| `resolver`       | `findSimilar`      | Similar images of the current issue's PNG and JPEG attachments                                   |
 | `resolver`       | `getRealtimeToken` | Subscribe-only token for the channel of the current issue; only for a user who can see the issue |
 | `resolver`       | `scanIssue`        | Queue the current issue for (re)indexing                                                         |
 | `resolver`       | `linkIssue`        | Create a `Relates` link to another issue                                                         |
@@ -191,7 +198,7 @@ src/
   sync.ts               hourly scan: discover -> index tasks -> batches
   similar.ts            similar issues of an issue (the panel and the Rovo action)
   agent.ts              Rovo agent actions (similar issues, search by text)
-  related.ts            tells the panels of the issues a new screenshot concerns (realtime)
+  related.ts            tells the panels of the issues a new image concerns (realtime)
   indexer.ts            OCR + embeddings -> image_index / image_chunk
   candidates.ts         candidates for similar images (vector search + re-scoring input)
   vectorSearch.ts       nearest vectors: created_at filter first (CTE), then VEC_COSINE_DISTANCE
@@ -252,6 +259,7 @@ Tests (vitest): `npm test` runs all of them, `npm run test:coverage` also writes
 
 - **Backend** (`test/`): the Forge packages (`@forge/api`, `@forge/events`, `@forge/kvs`, `@forge/realtime`) and Forge SQL are replaced by test doubles (`test/helpers/db.ts` is a recording stand-in for `forgeSQL`). They cover the matching heuristics, settings, Jira calls, indexing, the hourly scan and batches, progress and realtime, search, and every resolver including the administrator checks. The vector search is checked against the SQL a real Drizzle builder generates (filter by `created_at` first, then `VEC_COSINE_DISTANCE`).
 - **AI sidecar** (`test/ai.test.ts`, `test/aiLib*.test.ts`): the loader (`src/ai.ts`) runs against a fake sidecar bundle in a temporary directory, and `ai-lib/src/index.ts` against replaced `@huggingface/transformers` and `tesseract.js` (see `test/stubs/`, wired through `resolve.alias` and `paths`, so the sidecar's own `node_modules` are not needed). The sidecar's Vite configuration, including the onnxruntime inlining plugin, is tested too. The real models, the native ONNX runtime and the OCR worker are not run: that is only possible in a deployed function.
+- **Documents with the real OCR** (`test/documents.ocr.test.ts`): a clean page (PNG and JPEG), a rough scan of it (skewed, blurred, noisy) and an unrelated document (`test/fixtures/documents/`, rendered by `scripts/make-test-documents.sh`) go through the real Tesseract and MiniLM and then through the same match rules as the app. They check that the words are read, that search by words and by meaning finds the page (and not the other document), and that a scan is taken for the same page as the clean one. The sidecar is native, so a global setup (`test/helpers/buildSidecar.ts`) builds a copy for the machine in a temporary folder in tunnel mode (the Forge build in `ai-lib/dist` is for arm64 and is not touched), and the test uses it in a plain Node process (`test/helpers/sidecar.mjs`). It always runs, and needs `npm --prefix ai-lib install` first (CI does that before the tests).
 - **Custom UI** (`static/ui/test/`): React Testing Library on jsdom with `@forge/bridge` replaced: the issue panel, the search page (text, paste, drop, file), the admin page, the progress (the first snapshot, and the state read again on every realtime event) and the entry point that picks the page of each Forge module.
 
 Other scripts: `npm run format` / `format:check` (oxfmt), `npm run lint` / `lint:fix` (oxlint), `npm run knip` (unused code), `npm run check` (format, lint, type-check, knip and tests), `npm run forge:debug`.
@@ -262,7 +270,7 @@ The similarity logic is heuristic, not a calibrated classifier. Thresholds live 
 
 ## Admin page
 
-**Jira settings → Apps → Screenshot Insights** (`jira:adminPage`, also the app's _Configure_ page) sets how far back screenshots are looked at: **3 months (default)**, 6 or 9 months. Only attachments created within that period are indexed, and every search (similar screenshots, text and image search) looks only at rows whose `created_at` is inside it: the rows are filtered first (a CTE over `created_at`, which is indexed), and only then ranked with `VEC_COSINE_DISTANCE`. The text `LIKE` search uses the same filter. The setting is stored in Forge KVS (`@forge/kvs`, scope `storage:app`) and only Jira administrators can save it. Rows that fall out of the window are not deleted yet (a cleanup of older rows is planned), they are only ignored.
+**Jira settings → Apps → Similar Issue Finder** (`jira:adminPage`, also the app's _Configure_ page) sets how far back documents and screenshots are looked at: **3 months (default)**, 6 or 9 months. Only attachments created within that period are indexed, and every search (similar screenshots, text and image search) looks only at rows whose `created_at` is inside it: the rows are filtered first (a CTE over `created_at`, which is indexed), and only then ranked with `VEC_COSINE_DISTANCE`. The text `LIKE` search uses the same filter. The setting is stored in Forge KVS (`@forge/kvs`, scope `storage:app`) and only Jira administrators can save it. Rows that fall out of the window are not deleted yet (a cleanup of older rows is planned), they are only ignored.
 
 ### Indexing progress (admin page)
 
@@ -278,7 +286,7 @@ The similarity logic is heuristic, not a calibrated classifier. Thresholds live 
 
 The **Index now** button starts the same scan as the hourly trigger (`startIndexing`, administrators only), so nobody has to wait for the next hour; the progress below then updates with the events of the job.
 
-The admin page shows the progress of the catch-up job: **indexed** (screenshots of the window in `image_index`), **waiting** and **failed** (`index_task`), as a progress bar and a status (Scanning / Indexing / Up to date).
+The admin page shows the progress of the catch-up job: **indexed** (images of the window in `image_index`), **waiting** and **failed** (`index_task`), as a progress bar and a status (Scanning / Indexing / Up to date).
 
 - The page loads a **snapshot from the tables** at once (`getProgress`), so it is right even when no event arrives.
 - The jobs (`discoverConsumer`, `indexBatchConsumer`) send a `{ type: "admin" }` event with **`@forge/realtime`** (`publishGlobal`, in `src/progress.ts`) when a scan starts and ends and after every batch. The event carries **no data**, it only says that the state changed; the page subscribes with `realtime.subscribeGlobal`, and on the event it asks `getProgress` for the state again.
@@ -293,14 +301,14 @@ Declared in `manifest.yml` under `permissions.scopes`. The app asks for nothing 
 | ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `read:jira-work`       | Reads the issue data through the Jira REST API: the list of attachments (`fields=attachment`) to index and show, the summary and status of a matched issue (loaded as the viewing user, so issues they cannot see are dropped), the existing issue links, and the `mypermissions` check that only Jira administrators can save settings. |
 | `write:jira-work`      | Creates the `Relates` issue link when the user clicks **Link as related** (`POST /rest/api/3/issueLink`). It is the only write the app does in Jira.                                                                                                                                                                                     |
-| `read:attachment:jira` | Downloads the PNG content of attachments (`/attachment/content/{id}`): as the app for background OCR indexing, and as the user for anything shown in the panel, so Jira enforces permissions.                                                                                                                                            |
+| `read:attachment:jira` | Downloads the content of image attachments (PNG, JPEG) (`/attachment/content/{id}`): as the app for background OCR indexing, and as the user for anything shown in the panel, so Jira enforces permissions.                                                                                                                              |
 | `storage:app`          | Forge key-value storage (`@forge/kvs`) for the admin setting (look-back window). The OCR text and vectors are stored in Forge SQL, which needs no scope.                                                                                                                                                                                 |
 
 ## Limitations
 
-- Only PNG attachments up to 8 MB are indexed; OCR is English only.
-- OCR and the embedding model are CPU-only, so indexing is slow for many large screenshots (hence the queue).
-- Search quality depends on how much readable text a screenshot has; purely graphical images are not matched.
+- Only PNG and JPEG attachments up to 8 MB are indexed (scans of documents and screenshots; no PDF); OCR is English only, and works best on clean, straight text.
+- OCR and the embedding model are CPU-only, so indexing is slow for many large images (hence the queue).
+- Search quality depends on how much readable text a scan or screenshot has; purely graphical images and handwriting are not matched.
 
 ## Built with
 

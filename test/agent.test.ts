@@ -35,6 +35,7 @@ const hit = (issueKey: string, over: Record<string, unknown> = {}) => ({
   status: "Done",
   filename: `${issueKey}.png`,
   textMatch: true,
+  issueTextMatch: false,
   similarity: 0.5,
   snippet: "502 Bad Gateway",
   ...over,
@@ -132,7 +133,7 @@ describe("the find-similar-issues action", () => {
 describe("the search-issues-by-text action", () => {
   it.each([undefined, "", "   "])("asks for words instead of '%s'", async (query) => {
     expect(await searchIssuesByTextAction({ query })).toEqual({
-      error: "Give the words to look for in the screenshots",
+      error: "Give the words to look for in the documents and screenshots",
     });
     expect(mocks.searchByText).not.toHaveBeenCalled();
   });
@@ -155,6 +156,7 @@ describe("the search-issues-by-text action", () => {
           link: "https://site.atlassian.net/browse/KEY-1",
           screenshot: "KEY-1.png",
           textFound: true,
+          foundInIssueText: false,
           similarityPercent: 50,
           textOnScreenshot: "502 Bad Gateway",
         },
@@ -164,6 +166,29 @@ describe("the search-issues-by-text action", () => {
           similarityPercent: null,
         }),
       ],
+    });
+  });
+
+  it("lists an issue found only by its summary or description, without a screenshot", async () => {
+    mocks.searchByText.mockResolvedValue({
+      results: [
+        hit("KEY-3", {
+          filename: "",
+          textMatch: false,
+          issueTextMatch: true,
+          similarity: null,
+          snippet: "",
+        }),
+      ],
+    });
+    const answer = (await searchIssuesByTextAction({ query: "502" })) as {
+      issues: Record<string, unknown>[];
+    };
+    expect(answer.issues[0]).toMatchObject({
+      issueKey: "KEY-3",
+      screenshot: null,
+      textFound: false,
+      foundInIssueText: true,
     });
   });
 

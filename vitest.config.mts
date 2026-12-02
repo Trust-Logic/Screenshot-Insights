@@ -14,6 +14,8 @@ export default defineConfig({
   },
   test: {
     include: ["test/**/*.test.ts"],
+    // builds the real OCR sidecar for this machine, for test/documents.ocr.test.ts
+    globalSetup: ["test/helpers/buildSidecar.ts"],
     environment: "node",
     restoreMocks: true,
     coverage: {

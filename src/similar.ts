@@ -6,7 +6,12 @@ import { inArray } from "drizzle-orm";
 import { findCandidates } from "./candidates";
 import { forgeSQL } from "./db";
 import { imageIndex } from "./entities";
-import { fetchAttachments, fetchIssueSummary, MAX_ATTACHMENT_BYTES, pngAttachments } from "./jira";
+import {
+  fetchAttachments,
+  fetchIssueSummary,
+  MAX_ATTACHMENT_BYTES,
+  imageAttachments,
+} from "./jira";
 import { createdSince, getWindowCutoff } from "./settings";
 import { compareIndexed, cosine, IndexedText, isRelevantMatch, StoredMatch } from "./textDiff";
 
@@ -47,7 +52,7 @@ interface SimilarMatch {
 }
 
 export interface SimilarResult {
-  /** PNG attachments of this issue, and how many of them are not indexed yet. */
+  /** Image attachments (PNG, JPEG) of this issue, and how many of them are not indexed yet. */
   imageCount: number;
   pending: number;
   matches: SimilarMatch[];
@@ -74,7 +79,7 @@ export async function findSimilarMatches(issueKey: string): Promise<SimilarResul
   // screenshots older than the admin's time window are not indexed, so they are not "pending"
   const since = await getWindowCutoff();
   const images = createdSince(
-    pngAttachments(await fetchAttachments(issueKey, "user")).filter(
+    imageAttachments(await fetchAttachments(issueKey, "user")).filter(
       (a) => a.size <= MAX_ATTACHMENT_BYTES,
     ),
     since,

@@ -15,7 +15,7 @@ import {
 } from "drizzle-orm/mysql-core";
 import { forgeDateTimeString, uuidBinary, vectorTiDBType } from "forge-sql-orm";
 
-/** One row per indexed PNG attachment: OCR words plus a MiniLM embedding of them. */
+/** One row per indexed image attachment (PNG or JPEG): OCR words plus a MiniLM embedding of them. */
 export const imageIndex = mysqlTable(
   "image_index",
   {

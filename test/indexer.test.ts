@@ -133,18 +133,20 @@ describe("indexIssue", () => {
     ...over,
   });
 
-  it("indexes only the PNGs of the window that are small enough and not indexed yet", async () => {
+  it("indexes only the images (PNG, JPEG) of the window that are small enough and not indexed yet", async () => {
     mocks.fetchAttachments.mockResolvedValue([
       attachment("known"),
       attachment("fresh"),
-      attachment("jpeg", { mimeType: "image/jpeg" }),
+      attachment("scan", { mimeType: "image/jpeg" }),
+      attachment("document", { mimeType: "application/pdf" }),
       attachment("huge", { size: 9 * 1024 * 1024 }),
       attachment("old", { created: "2026-01-01T00:00:00.000+0000" }),
     ]);
     setDbResults([{ attachmentId: "known" }]);
-    expect(await indexIssue("KEY-1")).toBe(1);
-    expect(mocks.downloadAttachment).toHaveBeenCalledTimes(1);
+    expect(await indexIssue("KEY-1")).toBe(2);
+    expect(mocks.downloadAttachment).toHaveBeenCalledTimes(2);
     expect(mocks.downloadAttachment).toHaveBeenCalledWith("fresh", "app");
+    expect(mocks.downloadAttachment).toHaveBeenCalledWith("scan", "app");
   });
 
   it("removes the task the hourly scan made for a screenshot that the issue event has indexed", async () => {
