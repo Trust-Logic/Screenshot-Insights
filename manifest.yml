@@ -111,6 +111,10 @@ modules:
     - key: hourly-schema-migration
       function: runSchemaMigration
       interval: hour
+    # slow SQL queries of the last day go to the logs (forge-sql-orm observability)
+    - key: daily-slow-query-report
+      function: runSlowQueryReport
+      interval: day
   consumer:
     - key: discover-consumer
       queue: discover-queue
@@ -168,6 +172,8 @@ modules:
         memoryMB: 1024
     - key: runSchemaMigration
       handler: index.handlerMigration
+    - key: runSlowQueryReport
+      handler: index.runSlowQuery
 resources:
   - key: main
     path: static/ui/build-static

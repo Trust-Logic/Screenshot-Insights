@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Vasyl Zakharchenko
 // SPDX-License-Identifier: APACHE 2.0
 
+import { withDbMetrics } from "../database/DbObserver";
 import { inject, injectable } from "inversify";
 import { FORGE_INJECTION_TOKENS } from "../constants";
 import {
@@ -240,7 +241,7 @@ export class SearchService {
    * then found in Jira only (no image), then found on an image only. If Jira fails, each
    * issue is asked one by one and only the image results are returned.
    */
-  async searchByText(query: string): Promise<SearchResponse> {
+  private async textSearch(query: string): Promise<SearchResponse> {
     const words = queryWords(query);
     if (words.length === 0) return { results: [] };
     const vector = await this.ai.getVector(embeddingInput(query) || query.toLowerCase());
@@ -310,7 +311,7 @@ export class SearchService {
    * An image used as the query: its text is read with OCR and matched like indexed images are
    * (whole text and quarters, so a crop finds its page).
    */
-  async searchByImage(image: Buffer): Promise<SearchResponse> {
+  private async imageSearch(image: Buffer): Promise<SearchResponse> {
     const [raw] = await this.ai.recognizeTexts([image]);
     const words = tokenize(raw);
     if (words.length < MIN_QUERY_WORDS_FOR_IMAGE) {
@@ -349,5 +350,15 @@ export class SearchService {
     }
     const results = await this.finish(scored, words.slice(0, 8));
     return { results, recognizedWords: words.length };
+  }
+
+  /** Words typed by the user (see textSearch); the vector search is timed, a slow one is logged. */
+  searchByText(query: string): Promise<SearchResponse> {
+    return withDbMetrics("The text search", () => this.textSearch(query));
+  }
+
+  /** An image used as the query (see imageSearch); the vector search is timed, a slow one is logged. */
+  searchByImage(image: Buffer): Promise<SearchResponse> {
+    return withDbMetrics("The image search", () => this.imageSearch(image));
   }
 }

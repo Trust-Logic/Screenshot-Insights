@@ -19,6 +19,9 @@ const mocks = vi.hoisted(() => ({
   issues: new Map<string, string>(),
   hidden: new Set<string>(),
 }));
+vi.mock("../src/database/DbObserver", () => ({
+  withDbMetrics: (_name: string, run: () => unknown) => run(),
+}));
 vi.mock("../src/database/DbUtils", async () => ({
   FORGE_SQL_ORM: (await import("./helpers/db")).forgeSQL,
 }));

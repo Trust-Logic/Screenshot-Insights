@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Vasyl Zakharchenko
 // SPDX-License-Identifier: APACHE 2.0
 
+import { withDbMetrics } from "../database/DbObserver";
 import { inject, injectable } from "inversify";
 import { FORGE_INJECTION_TOKENS } from "../constants";
 import { readableAttachments } from "../core/utils/attachmentUtils";
@@ -58,7 +59,7 @@ export class SimilarService {
   ) {}
 
   /** Images of other issues that look like the ones of this issue (as the current user). */
-  async findSimilarMatches(issueKey: string): Promise<SimilarResult> {
+  private async similarOf(issueKey: string): Promise<SimilarResult> {
     // images older than the admin's time window are not indexed, so they are not "pending"
     const since = await this.settings.getWindowCutoff();
     const images = readableAttachments(await this.jira.fetchAttachments(issueKey, "user"), since);
@@ -115,5 +116,10 @@ export class SimilarService {
       });
     }
     return { imageCount: images.length, pending, matches };
+  }
+
+  /** The vector search is timed, a slow one is logged with its query plan. */
+  findSimilarMatches(issueKey: string): Promise<SimilarResult> {
+    return withDbMetrics("The similar issues search", () => this.similarOf(issueKey));
   }
 }

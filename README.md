@@ -25,7 +25,7 @@ Everything runs inside Forge: OCR (`tesseract.js`), sentence embeddings (`all-Mi
 
 ![Indexing an image](docs/uml/indexing.svg)
 
-`avi:jira:created:issue` / `avi:jira:updated:issue` → `onIssueEvent` puts the issue key on the `index-queue` → `indexConsumer` (`src/indexer.ts`):
+`avi:jira:created:issue` / `avi:jira:updated:issue` → `onIssueEvent` puts the issue key on the `index-queue` → `indexConsumer` (`IndexerService`, `src/services/IndexerService.ts`):
 
 1. Lists the issue's PNG, JPEG and PDF attachments (≤ 8 MB) and skips the ones already indexed.
 2. Runs **OCR** (Tesseract, English) on the new images.
@@ -39,7 +39,7 @@ Everything runs inside Forge: OCR (`tesseract.js`), sentence embeddings (`all-Mi
 
 ![Hourly catch-up](docs/uml/catchup.svg)
 
-Issue events can be missed (the app was installed later, a function failed), so an hourly **scheduled trigger** (`onSchedule`) makes sure every image of the look-back window ends up in the index (`src/sync.ts`):
+Issue events can be missed (the app was installed later, a function failed), so an hourly **scheduled trigger** (`onSchedule`) makes sure every image of the look-back window ends up in the index (`SyncService`, `src/services/SyncService.ts`):
 
 1. `onSchedule` pushes a message to the `discover-queue`.
 2. `discoverConsumer` searches Jira (`updated >= <window start> AND attachments IS NOT EMPTY`, 100 issues per page, continuing itself through the queue for large sites), keeps the PNG, JPEG and PDF attachments (≤ 8 MB) of the window that are not in `image_index`, and **marks** them as rows of `index_task` (`INSERT IGNORE`, so a screenshot is never added twice).
@@ -51,18 +51,18 @@ Issue events can be missed (the app was installed later, a function failed), so 
 
 ![Similar documents and search](docs/uml/search.svg)
 
-`findSimilar` (`src/index.ts`, `src/candidates.ts`, `src/textDiff.ts`):
+`findSimilar` (`SimilarService`, `CandidateService`, `src/core/utils/textDiff.ts`):
 
 - Every chunk vector of the issue's images is searched with `VEC_COSINE_DISTANCE` among the chunks of **other** issues (plus a whole-text nearest-neighbour safety net).
 - Candidates are re-scored with the words: Jaccard overlap, containment of a crop in a larger text, shared word pairs, and shared error tokens → verdict `same` / `similar` / `different`.
 - The best match per issue (max 3) is shown with removed/added words. You can jump to the issue in one click. Issues the user cannot see are dropped (the issue is loaded as the user).
-- **No polling.** The panel asks `findSimilar` when it opens. When an image is indexed (by an issue event or by a batch of the hourly scan), `notifyIssuePanels` (`src/related.ts`) sends an event `{ type: "issue" }` (no data) to the **signed channel of each issue the new image concerns**: its own issue, and every issue that has a screenshot it matches, found with the same vector search and the same rule as the panel (`isRelevantMatch`). So a panel that showed "no similar screenshots" updates when a matching screenshot appears in another issue, and the panels of unrelated issues are not disturbed. At most 25 issues are told per indexing. The panel then asks `findSimilar` again, which loads everything as the viewing user. The channel is `issue-index-<KEY>`; the token comes from `getRealtimeToken`, which gives one only to a user who can see the issue, and Forge delivers an event only to a subscription whose token has exactly the same claims (`{ scope: "issue", issueKey }`), so a token works for its own issue only. The match is computed from the new screenshot's side, so it can differ slightly from what the other panel's own search finds; the panel always has the last word.
+- **No polling.** The panel asks `findSimilar` when it opens. When an image is indexed (by an issue event or by a batch of the hourly scan), `notifyIssuePanels` (`RelatedService`) sends an event `{ type: "issue" }` (no data) to the **signed channel of each issue the new image concerns**: its own issue, and every issue that has a screenshot it matches, found with the same vector search and the same rule as the panel (`isRelevantMatch`). So a panel that showed "no similar screenshots" updates when a matching screenshot appears in another issue, and the panels of unrelated issues are not disturbed. At most 25 issues are told per indexing. The panel then asks `findSimilar` again, which loads everything as the viewing user. The channel is `issue-index-<KEY>`; the token comes from `getRealtimeToken`, which gives one only to a user who can see the issue, and Forge delivers an event only to a subscription whose token has exactly the same claims (`{ scope: "issue", issueKey }`), so a token works for its own issue only. The match is computed from the new screenshot's side, so it can differ slightly from what the other panel's own search finds; the panel always has the last word.
 
 ### Search (global page)
 
-`searchText` / `searchImage` (`src/search.ts`):
+`searchText` / `searchImage` (`SearchService`, `src/services/SearchService.ts`):
 
-- **Text** – SQL `LIKE` on the stored OCR text + semantic search over the vectors, fused with **Reciprocal Rank Fusion**. Then a **cross-encoder rerank** (`ms-marco-MiniLM-L6-v2`, `rerank` in `ai-lib/src/index.ts`, used by `src/search.ts`) reads the query together with the OCR text of every candidate image and gives it a relevance logit (a text longer than about 500 tokens is read in windows and scores as its best window). An image found **only by meaning** whose logit is under **−8** (`MIN_RERANK`) is dropped: unrelated texts score about −10 to −11.5, while even a question put as a sentence ("Have we already paid for cloud hosting?") scores above −6. An image whose text contains the words is always kept. For the rest, the rerank rank is added to the fusion with more weight than the other signals (`RRF_K_RERANK` 20 against 60), so the order mostly follows the fit. The rerank is only a refinement: if the model fails, the order of the text and vector search stays. A search by an image is not reranked. Then Jira is asked as the user with two JQL requests at the same time: the words in the **summary and description** (`summary ~ "…" OR description ~ "…"`), and `key in (<issues of the found screenshots>)`, which returns the data (summary, status) of those issues in one request instead of one request per issue. Jira leaves out issues the user cannot see; an issue it did not return is asked for one by one, so nothing is shown without that check. **Order:** found in Jira and on a screenshot first, then found in Jira only (no screenshot, badge _in summary or description_), then found on a screenshot only. A match in the text of the issue ranks higher than a match on a screenshot. If Jira fails, the screenshot results are still returned.
+- **Text** – SQL `LIKE` on the stored OCR text + semantic search over the vectors, fused with **Reciprocal Rank Fusion**. Then a **cross-encoder rerank** (`ms-marco-MiniLM-L6-v2`, `rerank` in `ai-lib/src/index.ts`, used by `SearchService`) reads the query together with the OCR text of every candidate image and gives it a relevance logit (a text longer than about 500 tokens is read in windows and scores as its best window). An image found **only by meaning** whose logit is under **−8** (`MIN_RERANK`) is dropped: unrelated texts score about −10 to −11.5, while even a question put as a sentence ("Have we already paid for cloud hosting?") scores above −6. An image whose text contains the words is always kept. For the rest, the rerank rank is added to the fusion with more weight than the other signals (`RRF_K_RERANK` 20 against 60), so the order mostly follows the fit. The rerank is only a refinement: if the model fails, the order of the text and vector search stays. A search by an image is not reranked. Then Jira is asked as the user with two JQL requests at the same time: the words in the **summary and description** (`summary ~ "…" OR description ~ "…"`), and `key in (<issues of the found screenshots>)`, which returns the data (summary, status) of those issues in one request instead of one request per issue. Jira leaves out issues the user cannot see; an issue it did not return is asked for one by one, so nothing is shown without that check. **Order:** found in Jira and on a screenshot first, then found in Jira only (no screenshot, badge _in summary or description_), then found on a screenshot only. A match in the text of the issue ranks higher than a match on a screenshot. If Jira fails, the screenshot results are still returned.
 - **Image** – the uploaded scan or screenshot (≤ 6 MB) is OCR'd and matched exactly like an indexed image (whole text + quarters).
 
 ### Rovo (agent, skills, MCP)
@@ -93,16 +93,16 @@ Mechanically this is an ordinary `action` (and `rovo:mcp` tool): there is no spe
 Four modules of `manifest.yml` work together. The two **actions** (`action`) are the one piece of code; the agent, the skills and the MCP server are ways to reach them.
 
 ```
-rovo:agent  ──uses──▶  rovo:skill (instructions)  ──depend on──▶  action (code, src/agent.ts)
+rovo:agent  ──uses──▶  rovo:skill (instructions)  ──depend on──▶  action (code, RovoService)
 rovo:mcp    ──────────────────────────exposes as tools──────────▶  action
 ```
 
-**Actions** (`src/agent.ts`). They answer with issues, not images: a Rovo answer is text, so every issue comes as its key, a link, summary, status and why it matches.
+**Actions** (`RovoService`, `src/services/RovoService.ts`). They answer with issues, not images: a Rovo answer is text, so every issue comes as its key, a link, summary, status and why it matches.
 
-| Action                  | Input      | What it returns                                                                                                                                                                                                                                                 |
-| ----------------------- | ---------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `find-similar-issues`   | `issueKey` | The same search and rule as the issue panel (`findSimilarMatches`, `src/similar.ts`): up to 3 issues with the similarity, the verdict (same page / similar / same error text), the documents compared; also how many documents of the issue are not indexed yet |
-| `search-issues-by-text` | `query`    | The same search as the global page (`searchByText`): the best image of each issue (or an issue found only by its summary or description), at most 10 issues, with the text found on it                                                                          |
+| Action                  | Input      | What it returns                                                                                                                                                                                                                                              |
+| ----------------------- | ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `find-similar-issues`   | `issueKey` | The same search and rule as the issue panel (`SimilarService.findSimilarMatches`): up to 3 issues with the similarity, the verdict (same page / similar / same error text), the documents compared; also how many documents of the issue are not indexed yet |
+| `search-issues-by-text` | `query`    | The same search as the global page (`searchByText`): the best image of each issue (or an issue found only by its summary or description), at most 10 issues, with the text found on it                                                                       |
 
 Both only read (`actionVerb: GET`). Every issue is loaded as the user who asks, so issues the user cannot see never appear, and a failure comes back as a short message with no details (they are in the log). The text search embeds the query, so it runs in its own function, apart from the one that only reads the index.
 
@@ -129,15 +129,16 @@ The diagrams above are PlantUML (`docs/uml/*.puml`) rendered to SVG next to the 
 
 ![Components](docs/uml/components.svg)
 
-| File              | Shows                                                                                          |
-| ----------------- | ---------------------------------------------------------------------------------------------- |
-| `components.puml` | Components: Jira, Custom UI, backend functions, queues, local engines, storage, realtime, Rovo |
-| `indexing.puml`   | Indexing an image attached to an issue, and the events sent afterwards                         |
-| `catchup.puml`    | The hourly scan: discover, index tasks, batches with a pause, errors and the "Stalled" status  |
-| `search.puml`     | Similar documents in the issue panel, search by words and by image                             |
-| `realtime.puml`   | Signed channels: tokens, claims, events without data                                           |
-| `rovo.puml`       | Rovo agent and MCP: what Rovo does and what the app does                                       |
-| `data-model.puml` | The three Forge SQL tables                                                                     |
+| File              | Shows                                                                                                        |
+| ----------------- | ------------------------------------------------------------------------------------------------------------ |
+| `components.puml` | Components: Jira, Custom UI, backend functions, queues, local engines, storage, realtime, Rovo               |
+| `indexing.puml`   | Indexing an image attached to an issue, and the events sent afterwards                                       |
+| `catchup.puml`    | The hourly scan: discover, index tasks, batches with a pause, errors and the "Stalled" status                |
+| `layers.puml`     | The layers of the backend (controllers, services, repositories, Jira, KVS) and where the query observer sits |
+| `search.puml`     | Similar documents in the issue panel, search by words and by image                                           |
+| `realtime.puml`   | Signed channels: tokens, claims, events without data                                                         |
+| `rovo.puml`       | Rovo agent and MCP: what Rovo does and what the app does                                                     |
+| `data-model.puml` | The three Forge SQL tables                                                                                   |
 
 ## Architecture notes
 
@@ -156,12 +157,15 @@ The memory limits of Forge functions drive the layout. One bundle, several funct
 | `discoverConsumer`   | `index.handlerDiscover`     | Finds the images that are not indexed and marks them as `index_task` rows.                                                         |
 | `indexBatchConsumer` | `index.handlerIndexBatch`   | Indexes one batch of tasks, then queues the next batch after a pause.                                                              |
 | `runSchemaMigration` | `index.handlerMigration`    | Applies migrations on app install/upgrade, and every hour (a scheduled trigger), so a migration that failed is repeated by itself. |
+| `runSlowQueryReport` | `index.runSlowQuery`        | Daily scheduled trigger: prints the slow SQL queries of the last day to the logs (see Observability).                              |
 
-**Schema migrations and the first start.** The event `avi:forge:installed:app` can come with a delay, so a page opened right after the installation may find no tables. The version of the applied schema is kept in KVS (`schema_version`, compared with `MIGRATION_VERSION`, the number of steps in `src/migration/index.ts`, which rises by itself when a step is added). `src/schema.ts` makes sure the schema is the latest before the database is used: the three resolvers (panel, search page, admin page), the Rovo actions and the queue consumers call `ensureSchema()` first, and if KVS says the schema is old, the migrations are applied right there (they only do what is missing, and calls at the same time apply them once). The same function runs on install and upgrade and in an hourly scheduled trigger, so a migration that failed is repeated. While the migration cannot be applied yet, a resolver answers `{ installing: true }`, and `call()` (`static/ui/src/api.ts`) waits 4 seconds and asks again, up to about two minutes; the pages show the note "The app is being installed" with a spinner (`InstallingNote`) and then the result. A Rovo action answers that the app is still being installed. This wait exists only while the app is not ready: afterwards every call is one request.
+**Schema migrations and the first start.** The event `avi:forge:installed:app` can come with a delay, so a page opened right after the installation may find no tables. The version of the applied schema is kept in KVS (`schema_version`, compared with `MIGRATION_VERSION`, the number of steps in `src/database/migration/index.ts`, which rises by itself when a step is added). `SchemaService` makes sure the schema is the latest before the database is used: every resolver (`ActualResolver`), the Rovo actions and the queue consumers check it first, and if KVS says the schema is old, the migrations are applied right there (they only do what is missing, and calls at the same time apply them once). The same function runs on install and upgrade and in an hourly scheduled trigger, so a migration that failed is repeated. While the migration cannot be applied yet, a resolver answers `{ installing: true }`, and `call()` (`static/ui/src/api.ts`) waits 4 seconds and asks again, up to about two minutes; the pages show the note "The app is being installed" with a spinner (`InstallingNote`) and then the result. A Rovo action answers that the app is still being installed. This wait exists only while the app is not ready: afterwards every call is one request.
+
+**Observability (slow queries).** The vector search is the most expensive SQL of the app, so it is timed with `forge-sql-orm` (`executeWithMetadata`, wrapped by `withDbMetrics` in `src/database/DbObserver.ts`). It wraps exactly the code that runs vector queries: the text search, the image search, the similar-issues search (panel and Rovo action) and the notification of the panels after an indexing. If the SQL of one run takes more than **2 s** in total, the log gets a warning with the database time and the response size, and the **execution plan of every query** (`EXPLAIN ANALYZE`); between **1 and 2 s** it gets a short debug line. Nothing is stored, and the page never sees it. In addition a **daily scheduled trigger** (`runSlowQueryReport`, `SlowQueryTrigger`) prints the slow queries of the last 24 hours that TiDB recorded (`slowQuerySchedulerTrigger`, queries over 3 s). Both are read in the Forge logs of the app (`forge logs`).
 
 Other details:
 
-- **AI sidecar (`ai-lib/`)** – the native ONNX runtime, the Tesseract worker script and the models cannot go through the Forge bundler. They are built separately with Vite/esbuild and shipped via `app.package.extraFiles` (`models/**`, `ocr-data/**`, `ai-lib/dist/**`). `src/ai.ts` loads the sidecar lazily with a dynamic `import()`.
+- **AI sidecar (`ai-lib/`)** – the native ONNX runtime, the Tesseract worker script and the models cannot go through the Forge bundler. They are built separately with Vite/esbuild and shipped via `app.package.extraFiles` (`models/**`, `ocr-data/**`, `ai-lib/dist/**`). `AiService` (`src/services/AiService.ts`) loads the sidecar lazily with a dynamic `import()`.
 - The OCR worker lives only for one `recognizeTexts` call, so its memory is freed before the next step.
 - Runtime is `nodejs24.x` on `arm64`.
 
@@ -169,7 +173,7 @@ Other details:
 
 ![Data model](docs/uml/data-model.svg)
 
-Defined with Drizzle in `src/entities/schema.ts`, migrations in `src/migration/`.
+Defined with Drizzle in `src/database/entities/schema.ts`, migrations in `src/database/migration/`. The queries are in the repositories (`src/database/*Repository.ts`) and `VectorQueries.ts`.
 
 | Table         | Columns                                                                                                                                                                         |
 | ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -194,27 +198,21 @@ There is a single migration, `v1`, that creates the three tables with their inde
 | `adminResolver`  | `getRealtimeToken` | Subscribe-only token for the progress channel; Jira administrators only                          |
 | `adminResolver`  | `saveSettings`     | `{ windowMonths }` (3, 6 or 9); Jira administrators only                                         |
 
-`handlerDebugIndex` in `src/index.ts` is a development helper (list the index, reset/re-index an issue, dump candidate metrics). It is **not** wired in `manifest.yml` (it has no authentication), so add a web trigger only temporarily if you need it.
-
 ## Project structure
 
 ```
 manifest.yml            Forge modules, functions, SQL, extraFiles
-src/
-  index.ts              resolvers, queue consumer, trigger, debug helper
-  sync.ts               hourly scan: discover -> index tasks -> batches
-  similar.ts            similar issues of an issue (the panel and the Rovo action)
-  agent.ts              Rovo agent actions (similar issues, search by text)
-  related.ts            tells the panels of the issues a new image concerns (realtime)
-  indexer.ts            OCR + embeddings -> image_index / image_chunk
-  candidates.ts         candidates for similar images (vector search + re-scoring input)
-  vectorSearch.ts       nearest vectors: created_at filter first (CTE), then VEC_COSINE_DISTANCE
-  search.ts             text / image search (LIKE + vectors, RRF)
-  textDiff.ts           tokenizing, word/phrase overlap, verdict heuristics
-  ai.ts                 lazy loader of the AI sidecar
-  settings.ts           admin settings (look-back window) in Forge KVS
-  jira.ts               attachments / issue summary helpers
-  entities/, migration/ Drizzle schema and SQL migrations
+src/                    layers, like Forge-Secure-Notes-for-Jira: controllers -> services -> database / jira / storage
+  index.ts              only wires: the handlers of manifest.yml (resolvers, triggers, queue consumers, Rovo actions)
+  bindings.ts           the list of classes the dependency injection (inversify) can give
+  constants/            injection tokens, resolver and queue names, limits
+  core/                 decorators (@resolver, @trigger, @exceptionHandler, withContainer), text matching (textDiff), error text, attachment filters
+  controllers/          one class per resolver function (issue/, global/, admin/) and per trigger or queue consumer (triggers/)
+  resolvers/            registers the controllers of a page (panel, search page, admin page)
+  services/             the logic: Search, Similar, Indexer, Sync (hourly scan, batches), Candidate, Related, Progress, Settings, Schema, IssueEvents, Ai, Rovo
+  database/             Drizzle schema (entities/), SQL migrations (migration/), repositories, vector queries, query-time observer (DbObserver)
+  jira/                 JiraService: every call to the Jira REST API
+  storage/              Forge KVS: settings, progress of the jobs, version of the schema
 ai-lib/                 sidecar bundle: transformers.js (ONNX) + tesseract.js + PDFium (WebAssembly)
 models/                 all-MiniLM-L6-v2 (embeddings) and ms-marco-MiniLM-L6-v2 (rerank), local, no network access at runtime
 ocr-data/               eng.traineddata
@@ -264,8 +262,8 @@ A **husky** pre-commit hook formats the staged files (oxfmt), then runs `oxlint`
 
 Tests (vitest): `npm test` runs all of them, `npm run test:coverage` also writes the coverage reports used by SonarCloud (`coverage/lcov.info`, `static/ui/coverage/lcov.info`). They need no Jira, Forge or network.
 
-- **Backend** (`test/`): the Forge packages (`@forge/api`, `@forge/events`, `@forge/kvs`, `@forge/realtime`) and Forge SQL are replaced by test doubles (`test/helpers/db.ts` is a recording stand-in for `forgeSQL`). They cover the matching heuristics, settings, Jira calls, indexing, the hourly scan and batches, progress and realtime, search, and every resolver including the administrator checks. The vector search is checked against the SQL a real Drizzle builder generates (filter by `created_at` first, then `VEC_COSINE_DISTANCE`).
-- **AI sidecar** (`test/ai.test.ts`, `test/aiLib*.test.ts`): the loader (`src/ai.ts`) runs against a fake sidecar bundle in a temporary directory, and `ai-lib/src/index.ts` against replaced `@huggingface/transformers` and `tesseract.js` (see `test/stubs/`, wired through `resolve.alias` and `paths`, so the sidecar's own `node_modules` are not needed). The sidecar's Vite configuration, including the onnxruntime inlining plugin, is tested too. The real models, the native ONNX runtime and the OCR worker are not run: that is only possible in a deployed function.
+- **Backend** (`test/`): the Forge packages (`@forge/api`, `@forge/events`, `@forge/kvs`, `@forge/realtime`) and Forge SQL are replaced by test doubles (`test/helpers/db.ts` is a recording stand-in for `FORGE_SQL_ORM`). They cover the matching heuristics, settings, Jira calls, indexing, the hourly scan and batches, progress and realtime, search, and every controller, trigger and service (the layers are tested one by one, with hand-written fakes for what they depend on; `test/src/` mirrors `src/`), including the administrator checks. The vector search is checked against the SQL a real Drizzle builder generates (filter by `created_at` first, then `VEC_COSINE_DISTANCE`).
+- **AI sidecar** (`test/ai.test.ts`, `test/aiLib*.test.ts`): the loader (`AiService`) runs against a fake sidecar bundle in a temporary directory, and `ai-lib/src/index.ts` against replaced `@huggingface/transformers` and `tesseract.js` (see `test/stubs/`, wired through `resolve.alias` and `paths`, so the sidecar's own `node_modules` are not needed). The sidecar's Vite configuration, including the onnxruntime inlining plugin, is tested too. The real models, the native ONNX runtime and the OCR worker are not run: that is only possible in a deployed function.
 - **Documents with the real OCR** (`test/documents.ocr.test.ts`): a clean page (PNG, JPEG and PDF), a rough scan of it (skewed, blurred, noisy, also as the only content of a PDF page), a two-page and a seven-page PDF (only 5 pages are read) and an unrelated document (`test/fixtures/documents/`, rendered by `scripts/make-test-documents.sh`) go through the real Tesseract, MiniLM and the cross-encoder and then through the same match rules as the app (the rerank scores of the invoice and the contract for six queries must stay on the right side of the −8 floor). They check that the words are read, that search by words and by meaning finds the page (and not the other document), and that a scan is taken for the same page as the clean one. The sidecar is native, so a global setup (`test/helpers/buildSidecar.ts`) builds a copy for the machine in a temporary folder in tunnel mode (the Forge build in `ai-lib/dist` is for arm64 and is not touched), and the test uses it in a plain Node process (`test/helpers/sidecar.mjs`). It always runs, and needs `npm --prefix ai-lib install` first (CI does that before the tests).
 - **A corpus of 20 documents through the whole search** (`test/corpus.search.test.ts`): 20 pages in `test/fixtures/corpus` (invoices, contracts, an NDA, a job offer, a CV, a lab report, a prescription, a boarding pass, a hotel booking, a bank statement, a utility bill, an insurance policy, a receipt, meeting minutes, three error screenshots; four of them rough scans, three of them PDF files), rendered by `scripts/make-test-corpus.py` and listed in `corpus.json`. The real `indexFiles` indexes them with the real Tesseract and MiniLM, and the real `searchByText` searches them with the real cross-encoder; only SQL (the `LIKE` and the vector distance, computed over the vectors the indexer produced), Jira and the sidecar process boundary (`test/helpers/realAi.ts`) are replaced. They check that the pages are read (recall of the words), that a query by words finds the page first as a text match, that a query with other words finds it by meaning, that the rerank leaves exactly the right page (a contract no longer shows up for a hosting invoice, nonsense finds nothing), that without the cross-encoder the same query shows more noise, and that an issue the user cannot open never appears.
 - **Custom UI** (`static/ui/test/`): React Testing Library on jsdom with `@forge/bridge` replaced: the issue panel, the search page (text, paste, drop, file), the admin page, the progress (the first snapshot, and the state read again on every realtime event) and the entry point that picks the page of each Forge module.
@@ -274,7 +272,7 @@ Other scripts: `npm run format` / `format:check` (oxfmt), `npm run lint` / `lint
 
 ## Tuning
 
-The similarity logic is heuristic, not a calibrated classifier. Thresholds live in `src/textDiff.ts` (`judge`, `SAME_ERROR_OVERLAP`, `CROP_*`), `src/index.ts` (`MIN_SIMILAR`, `CANDIDATES_PER_IMAGE`, `MAX_MATCHES`) and `src/search.ts` (`MIN_SEMANTIC`, `MIN_IMAGE_SIMILARITY`). Diff defaults: `threshold = 30`, `tolerance = 2` px (max 10).
+The similarity logic is heuristic, not a calibrated classifier. Thresholds live in `src/core/utils/textDiff.ts` (`judge`, `SAME_ERROR_OVERLAP`, `CROP_*`), `src/services/SimilarService.ts` (`MAX_MATCHES`) and `src/services/SearchService.ts` (`MIN_SEMANTIC`, `MIN_IMAGE_SIMILARITY`). Diff defaults: `threshold = 30`, `tolerance = 2` px (max 10).
 
 ## Admin page
 
@@ -290,15 +288,15 @@ The similarity logic is heuristic, not a calibrated classifier. Thresholds live 
 
 **No SQL on the page.** When the failure is a failed SQL query, the page shows only "An SQL query failed": neither the query nor the database's answer is stored in KVS or returned by `getProgress`. Other failures (a Jira search, OCR, ...) show their message.
 
-**Logs show the real reason.** Forge SQL errors only say "Unknown SQL execution error" and keep the cause in `cause.context.debug`, which a log prints as `[Object]`. `describeError` (`src/progress.ts`) adds the error code, the debug field and the query to the log (never to the page); it is used for the logs of the batches, the scan and the issue indexing.
+**Logs show the real reason.** Forge SQL errors only say "Unknown SQL execution error" and keep the cause in `cause.context.debug`, which a log prints as `[Object]`. `describeError` (`src/core/utils/errorUtils.ts`) adds the error code, the debug field and the query to the log (never to the page); it is used for the logs of the batches, the scan and the issue indexing.
 
 The **Index now** button starts the same scan as the hourly trigger (`startIndexing`, administrators only), so nobody has to wait for the next hour; the progress below then updates with the events of the job.
 
 The admin page shows the progress of the catch-up job: **indexed** (images of the window in `image_index`), **waiting** and **failed** (`index_task`), as a progress bar and a status (Scanning / Indexing / Up to date).
 
 - The page loads a **snapshot from the tables** at once (`getProgress`), so it is right even when no event arrives.
-- The jobs (`discoverConsumer`, `indexBatchConsumer`) send a `{ type: "admin" }` event with **`@forge/realtime`** (`publishGlobal`, in `src/progress.ts`) when a scan starts and ends and after every batch. The event carries **no data**, it only says that the state changed; the page subscribes with `realtime.subscribeGlobal`, and on the event it asks `getProgress` for the state again.
-- **Signed channel, administrators only.** Subscribing needs a token, and `getRealtimeToken` issues one (subscribe-only, short-lived, renewed by the page before it expires) only to a caller with the Jira `ADMINISTER` permission. The jobs publish with a publish-only token. Forge delivers an event only when the claims of the publisher's token and of the subscriber's token match exactly, so both are signed with the same claims (`{ scope: "admin" }`, one constant in `src/progress.ts`). The event holds nothing anyway, and the state itself comes from `getProgress`, which is for administrators only.
+- The jobs (`discoverConsumer`, `indexBatchConsumer`) send a `{ type: "admin" }` event with **`@forge/realtime`** (`publishGlobal`, in `ProgressService`) when a scan starts and ends and after every batch. The event carries **no data**, it only says that the state changed; the page subscribes with `realtime.subscribeGlobal`, and on the event it asks `getProgress` for the state again.
+- **Signed channel, administrators only.** Subscribing needs a token, and `getRealtimeToken` issues one (subscribe-only, short-lived, renewed by the page before it expires) only to a caller with the Jira `ADMINISTER` permission. The jobs publish with a publish-only token. Forge delivers an event only when the claims of the publisher's token and of the subscriber's token match exactly, so both are signed with the same claims (`{ scope: "admin" }`, one constant in `ProgressService`). The event holds nothing anyway, and the state itself comes from `getProgress`, which is for administrators only.
 - There is **no polling**: the page reads the state at first and again on every event. The jobs send an event when a scan starts and ends and after every batch, so it arrives during the progress. The label next to the status says whether it is _Live_ (an event has arrived), _Connected_ (subscribed, nothing yet) or _Not connected_ (no token or no subscription; reload the page). In the job logs, `Notified the admin page: nobody was listening` means no page was subscribed at that moment (Forge gives no event id then): normal while the page is closed.
 
 ## Permissions (scopes)
