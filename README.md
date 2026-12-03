@@ -311,13 +311,6 @@ Declared in `manifest.yml` under `permissions.scopes`. The app only **reads** Ji
 | `read:attachment:jira` | Downloads the content of image and PDF attachments (PNG, JPEG, PDF) (`/attachment/content/{id}`): as the app for background OCR indexing, and as the user for anything shown in the panel, so Jira enforces permissions.                                                                                      |
 | `storage:app`          | Forge key-value storage (`@forge/kvs`) for the admin setting (look-back window). The OCR text and vectors are stored in Forge SQL, which needs no scope.                                                                                                                                                      |
 
-## Limitations
-
-- Only PNG, JPEG and PDF attachments up to 8 MB are indexed (scans of documents, screenshots and PDF files, 5 pages of a PDF at most); OCR is English only, and works best on clean, straight text.
-- OCR and the embedding model are CPU-only, so indexing is slow for many large images (hence the queue).
-- Search quality depends on how much readable text a scan or screenshot has; purely graphical images and handwriting are not matched.
-- The rerank drops a page found only by meaning when the cross-encoder scores it under −8. A very short, loosely worded question can score just under that ("have we paid for hosting" scored −8.2 against the invoice), and is then not shown; adding a word of the page ("hosting bill") finds it.
-
 ## Built with
 
 [forge-sql-orm](https://github.com/forge-sql-orm/forge-sql-orm) (Drizzle + Forge SQL, `vecCosineDistance`, `applySchemaMigrations`).
