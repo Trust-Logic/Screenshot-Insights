@@ -25,7 +25,7 @@ function loadAi(): Promise<Ai> {
       // time. The path is a constant of the app (no user data reaches it), and the function body
       // is a fixed string.
       const importDynamic = new Function("modulePath", "return import(modulePath)"); // NOSONAR
-      const module = await importDynamic(sidecarPath);
+      const module = await importDynamic(sidecarPath); // NOSONAR
       return (await module.initAI(process.cwd())) as Ai;
     } catch (err) {
       aiInitPromise = null;
