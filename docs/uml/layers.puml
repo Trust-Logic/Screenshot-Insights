@@ -1,0 +1,55 @@
+@startuml layers
+title Backend layers (src/): who calls whom
+top to bottom direction
+skinparam componentStyle rectangle
+skinparam shadowing false
+skinparam defaultFontName Helvetica
+skinparam packageStyle rectangle
+
+component "src/index.ts\nthe handlers of manifest.yml" as entry
+
+package "resolvers/ + controllers/" as controllers {
+  component "Resolver controllers\n(ActualResolver: schema ready?\nelse answers INSTALLING)\nissue/ global/ admin/" as rc
+  component "Trigger controllers\nissue event, schedule, consumers,\nschema migration, slow query report" as tc
+  component "Rovo actions\n(RovoService)" as rovo
+}
+
+package "services/" as services {
+  component "SearchService\nSimilarService" as search
+  component "IndexerService\nSyncService\nRelatedService" as index
+  component "CandidateService\nProgressService\nSettingsService\nSchemaService\nIssueEventsService" as support
+  component "AiService\n(OCR, embeddings, rerank)" as ai
+}
+
+package "database/ jira/ storage/" as data {
+  component "Repositories + VectorQueries\n(Drizzle, forge-sql-orm)" as repo
+  component "JiraService\n(REST API)" as jira
+  component "Storage\n(KVS)" as kvs
+}
+
+component "DbObserver\nwithDbMetrics" as obs
+cloud "Forge logs" as logs
+
+entry --> rc
+entry --> tc
+entry --> rovo
+rc --> search
+rc --> support
+tc --> index
+tc --> support
+rovo --> search
+search --> repo
+search --> jira
+search --> ai
+index --> repo
+index --> jira
+index --> ai
+support --> repo
+support --> kvs
+
+search ..> obs : times the vector search
+index ..> obs : notify panels
+obs ..> logs : over 1 s: debug,\nover 2 s: warning + query plans
+tc ..> logs : daily: slow queries\nof the last 24 h
+note bottom of entry : Dependency injection (inversify):\nthe classes are listed once in\nsrc/bindings.ts; a controller gets its\nservices by constructor injection.
+@enduml

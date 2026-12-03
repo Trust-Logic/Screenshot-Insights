@@ -11,6 +11,7 @@ import {
   IssueEventTrigger,
   ScheduleTrigger,
   SchemaMigrationTrigger,
+  SlowQueryTrigger,
 } from "./controllers";
 import { withContainer } from "./core/decorators";
 import { admin, global, issue } from "./resolvers";
@@ -52,4 +53,6 @@ export const handlerDiscover = async (event: { body: { pageToken?: string } }) =
 export const handlerIndexBatch = async () => IndexBatchConsumer.handler();
 
 // On install and upgrade, and every hour: applies the migrations unless KVS says they are applied.
+export const runSlowQuery = async () => SlowQueryTrigger.handler();
+
 export const handlerMigration = async () => SchemaMigrationTrigger.handler();

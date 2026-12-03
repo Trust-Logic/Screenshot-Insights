@@ -164,3 +164,15 @@ describe("the triggers that apply the schema migrations", () => {
     expect(scheduled.find((t) => t.function === "onSchedule")?.interval).toBe("hour");
   });
 });
+
+describe("the slow query report", () => {
+  const scheduled = (manifest.modules.scheduledTrigger ?? []) as {
+    function: string;
+    interval: string;
+  }[];
+  it("runs once a day and its function exists", () => {
+    const report = scheduled.find((t) => t.function === "runSlowQueryReport");
+    expect(report?.interval).toBe("day");
+    expect(keys("function")).toContain("runSlowQueryReport");
+  });
+});

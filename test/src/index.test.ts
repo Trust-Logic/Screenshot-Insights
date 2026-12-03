@@ -33,6 +33,7 @@ describe("the entry points of manifest.yml", () => {
     "handlerDiscover",
     "handlerIndexBatch",
     "handlerMigration",
+    "runSlowQuery",
   ])("exports %s as a function", (name) => {
     expect(typeof (entry as Record<string, unknown>)[name]).toBe("function");
   });
@@ -51,6 +52,7 @@ describe("the entry points of manifest.yml", () => {
         "handlerMigration",
         "handlerSchedule",
         "handlerSearch",
+        "runSlowQuery",
       ].sort(),
     );
   });

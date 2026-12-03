@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Vasyl Zakharchenko
 // SPDX-License-Identifier: APACHE 2.0
 
+import { withDbMetrics } from "../database/DbObserver";
 import { inject, injectable } from "inversify";
 import { FORGE_INJECTION_TOKENS } from "../constants";
 import { compareIndexed, cosine, isRelevantMatch } from "../core/utils/textDiff";
@@ -31,7 +32,7 @@ export class RelatedService {
    * because a panel that showed "no similar images" has a match now. The events carry no data;
    * a panel asks `findSimilar` again. Never throws: telling the panels must not stop indexing.
    */
-  async notifyIssuePanels(attachmentIds: string[]): Promise<void> {
+  private async notify(attachmentIds: string[]): Promise<void> {
     if (attachmentIds.length === 0) return;
     try {
       const images = await this.images.findIndexed(attachmentIds);
@@ -55,5 +56,10 @@ export class RelatedService {
     } catch (e) {
       console.warn("Could not notify the issue panels:", e);
     }
+  }
+
+  /** The candidates come from the vector search: it is timed, a slow one is logged. */
+  notifyIssuePanels(attachmentIds: string[]): Promise<void> {
+    return withDbMetrics("The panel notification", () => this.notify(attachmentIds));
   }
 }

@@ -25,7 +25,7 @@ package "Forge Custom UI" as ui {
 package "Forge backend (one bundle, separate functions)" as backend {
   component "Resolvers\npanel, search, admin" as resolvers
   component "Rovo actions\nfind-similar-issues,\nsearch-issues-by-text" as actions
-  component "Triggers\nissue events, hourly schedule" as triggers
+  component "Triggers\nissue events, hourly schedule,\ndaily slow query report" as triggers
   queue "Queues\nindex, discover, index-batch" as queues
   component "Queue consumers\n300 s each" as consumers
   component "Local engines\nTesseract OCR +\nMiniLM-L6-v2 (ONNX) +\nms-marco rerank (ONNX)" as engines
@@ -34,6 +34,7 @@ package "Forge backend (one bundle, separate functions)" as backend {
 database "Forge SQL (TiDB)\nimage_index, image_chunk,\nindex_task" as sql
 database "KVS\nsettings, errors,\nheartbeats" as kvs
 cloud "Forge Realtime\nsigned channels" as realtime
+cloud "Forge logs\nslow SQL + query plans" as logs
 
 user --> panel
 user --> page
@@ -62,6 +63,8 @@ resolvers --> rest : visibility, issue data\n(as the user)
 actions --> rest
 resolvers --> kvs
 
+resolvers ..> logs : vector search\nover 2 s
+triggers ..> logs : slow queries\nof the day
 consumers ..> realtime : event: refresh
 realtime ..> panel
 realtime ..> adminpage
