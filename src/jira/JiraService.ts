@@ -122,7 +122,9 @@ export class JiraService {
       const response = await api.asUser().requestJira(route`/rest/api/3/serverInfo`);
       if (!response.ok) return "";
       const body = (await response.json()) as { baseUrl?: string };
-      return (body.baseUrl ?? "").replace(/\/+$/, "");
+      let url = body.baseUrl ?? "";
+      while (url.endsWith("/")) url = url.slice(0, -1);
+      return url;
     } catch {
       return "";
     }

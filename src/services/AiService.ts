@@ -21,7 +21,10 @@ function loadAi(): Promise<Ai> {
   aiInitPromise ??= (async () => {
     const sidecarPath = path.join(process.cwd(), "ai-lib/dist/dist/index.mjs");
     try {
-      const importDynamic = new Function("modulePath", "return import(modulePath)");
+      // The Forge bundler cannot follow an import of the sidecar, so the import is made at run
+      // time. The path is a constant of the app (no user data reaches it), and the function body
+      // is a fixed string.
+      const importDynamic = new Function("modulePath", "return import(modulePath)"); // NOSONAR
       const module = await importDynamic(sidecarPath);
       return (await module.initAI(process.cwd())) as Ai;
     } catch (err) {
