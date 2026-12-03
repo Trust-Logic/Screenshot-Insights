@@ -19,25 +19,23 @@ const mocks = vi.hoisted(() => ({
   issues: new Map<string, string>(),
   hidden: new Set<string>(),
 }));
-vi.mock("../src/db", async () => ({ forgeSQL: (await import("./helpers/db")).forgeSQL }));
-vi.mock("../src/ai", () => ({ getAi: async () => mocks.ai }));
-vi.mock("../src/related", () => ({ notifyIssuePanels: async () => undefined }));
-vi.mock("../src/settings", async (importActual) => ({
-  ...(await importActual<typeof import("../src/settings")>()),
-  getWindowCutoff: async () => new Date("2026-01-01T00:00:00Z"),
+vi.mock("../src/database/DbUtils", async () => ({
+  FORGE_SQL_ORM: (await import("./helpers/db")).forgeSQL,
 }));
-vi.mock("../src/jira", async (importActual) => ({
-  ...(await importActual<typeof import("../src/jira")>()),
-  downloadAttachment: async (attachmentId: string) =>
-    readFileSync(resolve(import.meta.dirname, "fixtures/corpus", mocks.files.get(attachmentId)!)),
-  // an issue the user cannot open is not returned, and asking for it alone gives null
-  fetchIssueSummary: async (key: string) =>
-    mocks.hidden.has(key) ? null : { summary: mocks.issues.get(key), status: "Open" },
-  fetchIssuesByKeys: async (keys: string[]) =>
-    keys
-      .filter((key) => !mocks.hidden.has(key))
-      .map((key) => ({ key, summary: mocks.issues.get(key)!, status: "Open" })),
-  searchIssuesByText: async () => [],
+vi.mock("../src/jira/JiraService", () => ({
+  JiraService: class {
+    downloadAttachment = async (attachmentId: string) =>
+      readFileSync(resolve(import.meta.dirname, "fixtures/corpus", mocks.files.get(attachmentId)!));
+    // an issue the user cannot open is not returned, and asking for it alone gives null
+    fetchIssueSummary = async (key: string) =>
+      mocks.hidden.has(key) ? null : { summary: mocks.issues.get(key), status: "Open" };
+    fetchIssuesByKeys = async (keys: string[]) =>
+      keys
+        .filter((key) => !mocks.hidden.has(key))
+        .map((key) => ({ key, summary: mocks.issues.get(key)!, status: "Open" }));
+    searchIssuesByText = async () => [];
+    fetchAttachments = async () => [];
+  },
 }));
 // the vector search of TiDB, over the vectors the indexer produced
 const cosineDistance = (a: number[], b: number[]) => 1 - a.reduce((sum, x, i) => sum + x * b[i], 0);
@@ -45,16 +43,49 @@ const nearest = (rows: Array<{ attachmentId: string; embedding: number[] }>, vec
   rows
     .map((r) => ({ attachmentId: r.attachmentId, distance: cosineDistance(r.embedding, vector) }))
     .sort((a, b) => a.distance - b.distance);
-vi.mock("../src/vectorSearch", () => ({
-  nearestImages: async (vector: number[], _since: Date, limit: number) =>
+vi.mock("../src/database/VectorQueries", () => ({
+  nearestImageRows: async (vector: number[], _since: Date, limit: number) =>
     nearest(mocks.index, vector).slice(0, limit),
-  nearestChunks: async (vector: number[], _since: Date, limit: number) =>
+  nearestChunkRows: async (vector: number[], _since: Date, limit: number) =>
     nearest(mocks.chunks, vector).slice(0, limit),
 }));
 
-import { imageChunk, imageIndex } from "../src/entities";
-import { indexFiles } from "../src/indexer";
-import { searchByText } from "../src/search";
+import { imageChunk, imageIndex } from "../src/database/entities";
+import { ImageChunkRepository } from "../src/database/ImageChunkRepository";
+import { ImageIndexRepository } from "../src/database/ImageIndexRepository";
+import { IndexTaskRepository } from "../src/database/IndexTaskRepository";
+import { JiraService } from "../src/jira/JiraService";
+import { IndexerService } from "../src/services/IndexerService";
+import { SearchService } from "../src/services/SearchService";
+
+const cutoff = async () => new Date("2026-01-01T00:00:00Z");
+const jira = new JiraService();
+const aiFacade = {
+  recognizeTexts: (images: Buffer[]) => mocks.ai.recognizeTexts(images),
+  getVector: (text: string) => mocks.ai.getVector(text),
+  rerank: (query: string, texts: string[]) => mocks.ai.rerank(query, texts),
+};
+const imageRepo = new ImageIndexRepository();
+const chunkRepo = new ImageChunkRepository();
+const indexer = new IndexerService(
+  aiFacade as never,
+  jira,
+  imageRepo,
+  chunkRepo,
+  new IndexTaskRepository(),
+  { getWindowCutoff: cutoff } as never,
+  { notifyIssuePanels: async () => undefined } as never,
+);
+const searcher = new SearchService(
+  aiFacade as never,
+  jira,
+  imageRepo,
+  chunkRepo,
+  { findCandidates: async () => [] } as never,
+  { getWindowCutoff: cutoff } as never,
+);
+const indexFiles = indexer.indexFiles.bind(indexer);
+const searchByText = searcher.searchByText.bind(searcher);
 
 interface Doc {
   id: string;
@@ -79,7 +110,7 @@ interface Stored {
 let ai: RealAi;
 const stored: Stored[] = [];
 
-/** The words of the query, as the search page sends them (see queryWords in src/search.ts). */
+/** The words of the query, as the search page sends them (see queryWords in SearchService). */
 const wordsOf = (query: string) =>
   [...new Set(query.toLowerCase().split(/\s+/).filter(Boolean))].slice(0, 8);
 
