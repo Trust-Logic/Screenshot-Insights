@@ -1,295 +1,55 @@
 // SPDX-FileCopyrightText: 2026 Vasyl Zakharchenko
 // SPDX-License-Identifier: APACHE 2.0
 
-import Resolver, { Request } from "@forge/resolver";
-import api, { route } from "@forge/api";
-import { Queue } from "@forge/events";
-import { eq, sql } from "drizzle-orm";
-import { ensureSchema, guardedResolver } from "./schema";
-import { forgeSQL } from "./db";
-import { findCandidates } from "./candidates";
-import { imageIndex } from "./entities";
-import { fetchIssueSummary } from "./jira";
-import { indexIssue } from "./indexer";
+import Resolver from "@forge/resolver";
+import { APP_BINDINGS } from "./bindings";
+import { FORGE_INJECTION_TOKENS } from "./constants";
 import {
-  getWindowMonths,
-  isWindowOption,
-  setWindowMonths,
-  WINDOW_MONTH_OPTIONS,
-  getWindowCutoff,
-} from "./settings";
-import { signIssueSubscribeToken } from "./issueEvents";
-import { describeError, getProgress, publishProgress, signSubscribeToken } from "./progress";
-import { discover, indexBatch, startDiscovery } from "./sync";
-import { findSimilarIssuesAction, searchIssuesByTextAction } from "./agent";
-import { findSimilarMatches, SimilarResult } from "./similar";
-import { searchByImage, searchByText } from "./search";
-import { compareIndexed, cosine } from "./textDiff";
+  DiscoverConsumer,
+  IndexBatchConsumer,
+  IndexQueueConsumer,
+  IssueEventTrigger,
+  ScheduleTrigger,
+  SchemaMigrationTrigger,
+} from "./controllers";
+import { withContainer } from "./core/decorators";
+import { admin, global, issue } from "./resolvers";
+import type { RovoService } from "./services";
 
-// Several Forge functions share this bundle so that their memory stays separate:
-//  - `handler` (resolver): SQL reads, never loads the AI models;
-//  - `handlerIssueEvent` queues an issue, `handlerIndexQueue` does OCR + embeddings and writes the index.
-const resolver = guardedResolver(new Resolver());
+// Several Forge functions share this bundle so that their memory stays separate (see manifest.yml):
+// the issue panel never loads the AI models, the global page and the indexing do.
+const issueResolver = new Resolver();
+const globalResolver = new Resolver();
+const adminResolver = new Resolver();
 
-const INDEX_QUEUE = "index-queue";
+issue(issueResolver);
+global(globalResolver);
+admin(adminResolver);
 
-type IssueContext = { extension?: { issue?: { key?: string } } };
-
-function getIssueKey(req: Request): string {
-  const key = (req.context as IssueContext).extension?.issue?.key;
-  if (!key) {
-    throw new Error("This resolver must be called from an issue panel");
-  }
-  return key;
-}
-
-resolver.define("findSimilar", async (req: Request): Promise<SimilarResult> =>
-  findSimilarMatches(getIssueKey(req)),
-);
-
-const enqueueIndexing = (issueKey: string) =>
-  new Queue({ key: INDEX_QUEUE }).push({ body: { issueKey } });
-
-// The token that lets the panel of this issue follow its matches live (subscribe, this issue
-// only). Only a user who can see the issue gets one: the issue is loaded as the user.
-resolver.define("getRealtimeToken", async (req: Request) => {
-  const issueKey = getIssueKey(req);
-  if (!(await fetchIssueSummary(issueKey))) {
-    throw new Error("You cannot see this issue");
-  }
-  return signIssueSubscribeToken(issueKey);
-});
-
-resolver.define("scanIssue", async (req: Request): Promise<void> => {
-  await enqueueIndexing(getIssueKey(req));
-});
-
-export const handler = resolver.getDefinitions();
-
-// Global page "Document search": its own function, because it loads the models (embeddings, OCR)
-// that must not share memory with the issue panel resolver.
-const MAX_QUERY_CHARS = 200;
-const MAX_QUERY_IMAGE_BYTES = 6 * 1024 * 1024;
-const searchResolver = guardedResolver(new Resolver());
-
-searchResolver.define("searchText", async (req: Request<{ query: string }>) =>
-  searchByText(String(req.payload.query ?? "").slice(0, MAX_QUERY_CHARS)),
-);
-
-searchResolver.define("searchImage", async (req: Request<{ imageBase64: string }>) => {
-  const image = Buffer.from(String(req.payload.imageBase64 ?? ""), "base64");
-  if (image.length === 0 || image.length > MAX_QUERY_IMAGE_BYTES) {
-    throw new Error("Use an image up to 6 MB");
-  }
-  return searchByImage(image);
-});
-
-export const handlerSearch = searchResolver.getDefinitions();
-
-// Rovo agent actions (see src/agent.ts). Searching by text loads the models, so it has its own
-// function; finding similar issues only reads the index.
-export const handlerAgentSimilar = findSimilarIssuesAction;
-export const handlerAgentSearch = searchIssuesByTextAction;
-
-// Admin / configure page (jira:adminPage): its own function, it only touches the settings table.
-const adminResolver = guardedResolver(new Resolver());
-
-async function requireJiraAdmin(): Promise<void> {
-  const response = await api
-    .asUser()
-    .requestJira(route`/rest/api/3/mypermissions?permissions=ADMINISTER`);
-  const body = response.ok
-    ? ((await response.json()) as { permissions?: { ADMINISTER?: { havePermission?: boolean } } })
-    : undefined;
-  if (!body?.permissions?.ADMINISTER?.havePermission) {
-    throw new Error("Only Jira administrators can change these settings");
-  }
-}
-
-adminResolver.define("getSettings", async () => ({
-  windowMonths: await getWindowMonths(),
-  windowOptions: [...WINDOW_MONTH_OPTIONS],
-}));
-
-// Progress of the catch-up job, read from the tables. For Jira administrators only: the realtime
-// event only says "refresh", the page then asks for the state here.
-adminResolver.define("getProgress", async () => {
-  await requireJiraAdmin();
-  return getProgress();
-});
-
-// "Index now": the same scan the hourly trigger starts, so an administrator does not have to wait.
-// The token that lets this administrator follow the progress live (subscribe only). Without it
-// nobody can subscribe to the signed channel.
-adminResolver.define("getRealtimeToken", async () => {
-  await requireJiraAdmin();
-  return signSubscribeToken();
-});
-
-adminResolver.define("startIndexing", async () => {
-  await requireJiraAdmin();
-  await startDiscovery();
-  return { started: true };
-});
-
-adminResolver.define("saveSettings", async (req: Request<{ windowMonths: number }>) => {
-  await requireJiraAdmin();
-  const months = Number(req.payload.windowMonths);
-  if (!isWindowOption(months)) {
-    throw new Error(`Choose one of ${WINDOW_MONTH_OPTIONS.join(", ")} months`);
-  }
-  await setWindowMonths(months);
-  return { windowMonths: months };
-});
-
+export const handler = issueResolver.getDefinitions();
+export const handlerSearch = globalResolver.getDefinitions();
 export const handlerAdmin = adminResolver.getDefinitions();
 
-// --- background indexing (separate Forge function, so the models never share memory with the resolver)
+// Rovo agent actions (see RovoService). Searching by text loads the models, so it has its own
+// function; finding similar issues only reads the index.
+export const handlerAgentSimilar = withContainer(...APP_BINDINGS)(
+  (container, payload: { issueKey?: string }) =>
+    container.get<RovoService>(FORGE_INJECTION_TOKENS.RovoService).findSimilarIssues(payload),
+);
+export const handlerAgentSearch = withContainer(...APP_BINDINGS)(
+  (container, payload: { query?: string }) =>
+    container.get<RovoService>(FORGE_INJECTION_TOKENS.RovoService).searchIssuesByText(payload),
+);
 
-export const handlerIssueEvent = async (event: { issue?: { key?: string } }): Promise<void> => {
-  const key = event.issue?.key;
-  if (key) {
-    await enqueueIndexing(key);
-  }
-};
-
-// Async events API v2: the consumer is a plain function and the pushed data is `event.body`.
-export const handlerIndexQueue = async (event: { body: { issueKey?: string } }): Promise<void> => {
-  const { issueKey } = event.body;
-  if (issueKey) {
-    try {
-      await ensureSchema();
-      const indexed = await indexIssue(issueKey);
-      console.log(`Indexed ${indexed} new image(s) of ${issueKey}`);
-      // new images changed the index: tell the admin page (nothing to tell for an issue
-      // update that brought no new image, and that is the usual case)
-      if (indexed > 0) await publishProgress();
-    } catch (e) {
-      // Forge SQL hides the reason in `debug`, which a plain log prints as [Object]
-      console.error(`Could not index ${issueKey}: ${describeError(e).details}`);
-      throw e;
-    }
-  }
-};
-
-// Hourly scheduled trigger -> discover queue -> index-batch queue (see src/sync.ts).
-export const handlerSchedule = async (): Promise<void> => startDiscovery();
-
-export const handlerDiscover = async (event: { body: { pageToken?: string } }): Promise<void> => {
-  await ensureSchema();
-  await discover(event.body?.pageToken);
-};
-
-export const handlerIndexBatch = async (): Promise<void> => {
-  await ensureSchema();
-  await indexBatch();
-};
-
-// --- development helper: run the indexing for one issue synchronously and see the result/error.
-// The URL has no authentication, so it only indexes (idempotent) and returns counts and errors.
-
-const json = (statusCode: number, body: unknown) => ({
-  statusCode,
-  statusText: statusCode === 200 ? "OK" : "Error",
-  headers: { "Content-Type": ["application/json"] },
-  body: JSON.stringify(body),
-});
-
-/** Candidates of other issues for every indexed image of `issueKey`, with all the metrics. */
-async function debugSimilar(issueKey: string) {
-  const own = await forgeSQL
-    .select({
-      attachmentId: imageIndex.attachmentId,
-      filename: imageIndex.filename,
-      tokens: imageIndex.tokens,
-      errorTokens: imageIndex.errorTokens,
-      embedding: imageIndex.embedding,
-    })
-    .from(imageIndex)
-    .where(eq(imageIndex.issueKey, issueKey));
-  const out = [];
-  for (const image of own) {
-    const candidates = await findCandidates(image, issueKey, await getWindowCutoff());
-    out.push({
-      image: image.filename,
-      words: image.tokens.split(" ").length,
-      candidates: candidates
-        .map((c) => {
-          const whole = cosine(image.embedding, c.embedding);
-          const m = compareIndexed(image, c, whole, false, c.chunkSimilarity);
-          return {
-            issue: c.issueKey,
-            file: c.filename,
-            similarity: Number(whole.toFixed(3)),
-            chunkSimilarity: Number(c.chunkSimilarity.toFixed(3)),
-            wordOverlap: Number(m.wordOverlap.toFixed(3)),
-            containment: Number(m.containment.toFixed(3)),
-            phrases: Number(m.phraseContainment.toFixed(3)),
-            errorOverlap: m.errorOverlap,
-            verdict: m.verdict,
-          };
-        })
-        .sort((a, b) => b.chunkSimilarity - a.chunkSimilarity),
-    });
-  }
-  return out;
-}
-
-export const handlerDebugIndex = async (event: { queryParameters?: Record<string, string[]> }) => {
-  if (event.queryParameters?.list?.[0] === "1") {
-    const rows = await forgeSQL
-      .select({
-        attachmentId: imageIndex.attachmentId,
-        issueKey: imageIndex.issueKey,
-        filename: imageIndex.filename,
-        words: sql<number>`length(${imageIndex.tokens}) - length(replace(${imageIndex.tokens}, ' ', '')) + 1`,
-        errorWords: sql<number>`length(${imageIndex.errorTokens}) - length(replace(${imageIndex.errorTokens}, ' ', '')) + 1`,
-        tokens: imageIndex.tokens,
-        errorTokens: imageIndex.errorTokens,
-        textChars: sql<number>`length(${imageIndex.fullText})`,
-        chunks: sql<number>`(select count(*) from image_chunk c where c.attachment_id = image_index.attachment_id)`,
-      })
-      .from(imageIndex);
-    return json(200, rows);
-  }
-  if (event.queryParameters?.migrate?.[0] === "1") {
-    try {
-      await ensureSchema();
-      return json(200, { migrated: true });
-    } catch (e) {
-      return json(500, { error: e instanceof Error ? e.message : String(e) });
-    }
-  }
-  const key = event.queryParameters?.issue?.[0];
-  if (!key || !/^[A-Z][A-Z0-9_]*-\d+$/.test(key)) {
-    return json(400, { error: "Use ?issue=KEY-1 (add &reset=1 to drop its index rows first)" });
-  }
-  const started = Date.now();
-  try {
-    if (event.queryParameters?.reset?.[0] === "1") {
-      await forgeSQL.delete(imageIndex).where(eq(imageIndex.issueKey, key));
-    }
-    if (event.queryParameters?.similar?.[0] === "1") {
-      return json(200, { issue: key, candidates: await debugSimilar(key) });
-    }
-    if (event.queryParameters?.async?.[0] === "1") {
-      await enqueueIndexing(key);
-      return json(200, { issue: key, queued: true });
-    }
-    const indexed = await indexIssue(key);
-    const [{ total }] = await forgeSQL.select({ total: sql<number>`count(*)` }).from(imageIndex);
-    return json(200, {
-      issue: key,
-      indexedNow: indexed,
-      rowsInIndex: Number(total),
-      ms: Date.now() - started,
-    });
-  } catch (e) {
-    const error =
-      e instanceof Error ? { message: e.message, stack: e.stack } : { message: String(e) };
-    return json(500, { issue: key, error, ms: Date.now() - started });
-  }
-};
+// Background indexing: separate Forge functions, so the models never share memory with a resolver.
+export const handlerIssueEvent = async (event: { issue?: { key?: string } }) =>
+  IssueEventTrigger.handler(event);
+export const handlerIndexQueue = async (event: { body: { issueKey?: string } }) =>
+  IndexQueueConsumer.handler(event);
+export const handlerSchedule = async () => ScheduleTrigger.handler();
+export const handlerDiscover = async (event: { body: { pageToken?: string } }) =>
+  DiscoverConsumer.handler(event);
+export const handlerIndexBatch = async () => IndexBatchConsumer.handler();
 
 // On install and upgrade, and every hour: applies the migrations unless KVS says they are applied.
-export const handlerMigration = async (): Promise<void> => ensureSchema();
+export const handlerMigration = async () => SchemaMigrationTrigger.handler();

@@ -13,7 +13,7 @@ import {
   extractErrorTokens,
   isRelevantMatch,
   tokenize,
-} from "../src/textDiff";
+} from "../src/core/utils/textDiff";
 
 /**
  * Documents (scans and photos of pages, not only screenshots) through the real OCR and the real

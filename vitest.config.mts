@@ -24,7 +24,13 @@ export default defineConfig({
       reporter: ["text-summary", "lcov"],
       include: ["src/**/*.ts", "ai-lib/src/**/*.ts"],
       // schema and migrations are declarations; the sharp stub is an empty module
-      exclude: ["src/db.ts", "src/entities/**", "src/migration/**", "ai-lib/src/sharp-stub.ts"],
+      exclude: [
+        "src/database/DbUtils.ts",
+        "src/database/entities/**",
+        "src/database/migration/**",
+        "src/constants/**",
+        "ai-lib/src/sharp-stub.ts",
+      ],
     },
   },
 });
