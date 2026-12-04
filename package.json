@@ -31,7 +31,7 @@
     "diff": "^9.0.0",
     "drizzle-orm": "^0.45.4",
     "forge-sql-orm": "^2.2.8",
-    "inversify": "^8.3.0",
+    "inversify": "^8.3.1",
     "reflect-metadata": "^0.2.2"
   },
   "devDependencies": {
