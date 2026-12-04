@@ -30,15 +30,15 @@
     "@forge/sql": "^4.0.11",
     "diff": "^9.0.0",
     "drizzle-orm": "^0.45.4",
-    "forge-sql-orm": "^2.2.7",
-    "inversify": "^7.11.0",
+    "forge-sql-orm": "^2.2.8",
+    "inversify": "^8.3.0",
     "reflect-metadata": "^0.2.2"
   },
   "devDependencies": {
     "@types/node": "^26.6.11",
     "@vitest/coverage-v8": "^5.1.2",
     "husky": "^9.1.7",
-    "knip": "^6.50.0",
+    "knip": "^6.51.0",
     "oxfmt": "^0.81.0",
     "oxlint": "^1.96.0",
     "typescript": "^7.0.2",
